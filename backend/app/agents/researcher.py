@@ -1,0 +1,186 @@
+"""Agent 2 – Web Research: search, deduplicate, fetch and clean sources.
+
+Also contains the query-refinement step used when evidence is insufficient,
+and the gap-search step used when many claims remain unverified.
+"""
+import logging
+from concurrent.futures import ThreadPoolExecutor
+
+from pydantic import BaseModel, Field
+
+from app.agents.prompts import REFINE_SYSTEM
+from app.graph.deps import GraphDeps
+from app.graph.depth import get_depth
+from app.graph.state import ResearchState, log
+from app.tools.credibility import assess_credibility
+from app.tools.sanitize import clean_text, sanitize_web_content
+from app.tools.url_utils import content_hash, get_domain, normalize_url
+
+logger = logging.getLogger(__name__)
+
+MIN_FULL_TEXT = 300
+MIN_SNIPPET = 150
+MAX_STORED_CONTENT = 20_000
+
+
+def _round_robin(lists: list[list]) -> list:
+    """Interleave results so every query (and so every question) gets coverage."""
+    out, i = [], 0
+    while any(i < len(lst) for lst in lists):
+        out.extend(lst[i] for lst in lists if i < len(lst))
+        i += 1
+    return out
+
+
+def research_node(state: ResearchState, deps: GraphDeps) -> dict:
+    cfg = get_depth(state.get("depth"))
+    existing = state.get("sources") or []
+    done = {q.lower() for q in state.get("search_queries_done") or []}
+    queries = [q for q in state.get("pending_queries") or [] if q.lower() not in done]
+    iteration = (state.get("iteration") or 0) + 1
+    remaining = cfg.max_sources - len(existing)
+    logs = []
+    base = {"pending_queries": [], "iteration": iteration, "search_queries_done": queries}
+
+    if remaining <= 0 or not queries:
+        logs.append(log("researcher", "Source limit reached or no new queries; skipping search"))
+        return {**base, "logs": logs}
+
+    def run_search(query: str):
+        try:
+            return [(query, r) for r in deps.search.search(query, max_results=cfg.results_per_query)]
+        except Exception as exc:  # noqa: BLE001
+            logs.append(log("researcher", f"Search failed for '{query}': {exc}", "warning"))
+            return []
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        per_query = list(pool.map(run_search, queries))
+    logs.append(log("researcher", f"Ran {len(queries)} searches (round {iteration})", queries=queries))
+
+    seen_urls = {s["normalized_url"] for s in existing}
+    candidates = []
+    for query, result in _round_robin(per_query):
+        norm = normalize_url(result.url)
+        if norm in seen_urls:
+            continue
+        seen_urls.add(norm)
+        candidates.append((query, result, norm))
+        if len(candidates) >= remaining * 2:  # extra headroom for failed fetches
+            break
+
+    def fetch(item):
+        query, result, norm = item
+        try:
+            page = deps.fetcher.fetch(result.url)
+            text, removed = sanitize_web_content(page.text, MAX_STORED_CONTENT)
+            if len(text) >= MIN_FULL_TEXT:
+                return item, page, text, removed, "full", None
+            reason = "page had too little readable text"
+        except Exception as exc:  # noqa: BLE001 - unavailable sites are expected
+            page, reason = None, str(exc)
+        snippet, removed = sanitize_web_content(result.snippet or "", 2000)
+        if len(snippet) >= MIN_SNIPPET:
+            return item, page, snippet, removed, "snippet", reason
+        return item, None, None, 0, None, reason
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        fetched = list(pool.map(fetch, candidates))
+
+    seen_hashes = {s.get("content_hash") for s in existing}
+    new_sources, failed, injections = [], 0, 0
+    next_id = max((s["id"] for s in existing), default=0) + 1
+    for (query, result, norm), page, text, removed, status, reason in fetched:
+        if text is None:
+            failed += 1
+            logger.info("Skipped %s: %s", result.url, reason)
+            continue
+        if len(new_sources) >= remaining:
+            break
+        digest = content_hash(text)
+        if digest in seen_hashes:
+            continue  # same article published under another URL
+        seen_hashes.add(digest)
+        injections += removed
+        domain = get_domain(result.url)
+        published = (page.published_date if page else None) or result.published_date
+        cred = assess_credibility(domain, has_date=bool(published), full_content=status == "full")
+        new_sources.append(
+            {
+                "id": next_id,
+                "url": result.url,
+                "normalized_url": norm,
+                "title": clean_text((page.title if page else None) or result.title or domain, 300),
+                "domain": domain,
+                "published_date": (published or None) and str(published)[:32],
+                "snippet": clean_text(result.snippet or "", 600),
+                "content": text,
+                "content_hash": digest,
+                "credibility_score": cred.score,
+                "credibility_label": cred.label,
+                "credibility_reason": cred.reason,
+                "fetch_status": status,
+                "query": query,
+            }
+        )
+        next_id += 1
+
+    logs.append(
+        log(
+            "researcher",
+            f"Collected {len(new_sources)} new sources ({failed} unavailable or empty pages skipped)",
+            total_sources=len(existing) + len(new_sources),
+        )
+    )
+    if injections:
+        logs.append(log("researcher", f"Neutralized {injections} suspicious instruction-like lines in web content", "warning"))
+    return {**base, "sources": new_sources, "logs": logs}
+
+
+class RefinedQueries(BaseModel):
+    queries: list[str] = Field(min_length=1, max_length=8)
+
+
+def refine_queries_node(state: ResearchState, deps: GraphDeps) -> dict:
+    cfg = get_depth(state.get("depth"))
+    questions = state.get("questions") or []
+    claims = state.get("claims") or []
+    coverage = {q["index"]: 0 for q in questions}
+    for c in claims:
+        if c.get("question_index") in coverage:
+            coverage[c["question_index"]] += 1
+    weakest = sorted(questions, key=lambda q: coverage[q["index"]])[: max(2, cfg.num_questions // 2)]
+    done = state.get("search_queries_done") or []
+    lines = "\n".join(f"- (claims found: {coverage[q['index']]}) {q['question']}" for q in weakest)
+    try:
+        result: RefinedQueries = deps.llm.structured(
+            REFINE_SYSTEM,
+            f"Topic: {state['topic']}\nQuestions needing evidence:\n{lines}\n\nQueries already tried:\n"
+            + "\n".join(f"- {q}" for q in done[-20:])
+            + f"\n\nWrite {len(weakest) * 2} new queries.",
+            RefinedQueries,
+            fast=True,
+            max_tokens=500,
+        )
+        queries = [clean_text(q, 150) for q in result.queries]
+    except Exception as exc:  # noqa: BLE001 - fall back to deterministic queries
+        logger.warning("Query refinement failed: %s", exc)
+        queries = [q["question"][:150] for q in weakest]
+    done_lower = {d.lower() for d in done}
+    queries = [q for q in queries if q and q.lower() not in done_lower]
+    return {
+        "pending_queries": queries,
+        "logs": [log("researcher", f"Evidence insufficient; refined search with {len(queries)} new queries", queries=queries)],
+    }
+
+
+def gap_search_node(state: ResearchState, deps: GraphDeps) -> dict:
+    """Search for extra evidence about claims that could not be verified."""
+    verifications = state.get("verifications") or {}
+    unverified = [c for c in state.get("claims") or [] if verifications.get(c["id"], {}).get("status") == "unverified"]
+    unverified.sort(key=lambda c: c.get("claim_type") != "statistic")
+    queries = [clean_text(c["claim"], 120) for c in unverified[:3]]
+    return {
+        "pending_queries": queries,
+        "verify_rounds": (state.get("verify_rounds") or 0) + 1,
+        "logs": [log("researcher", f"Many claims unverified; searching for additional evidence ({len(queries)} queries)")],
+    }

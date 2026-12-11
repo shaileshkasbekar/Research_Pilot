@@ -1,0 +1,64 @@
+# Full production-like stack (MySQL + Redis + Celery + nginx):  docker compose up --build
+# Then open http://localhost:8080
+#
+# Requires a .env file next to this file with at least GROQ_API_KEY and JWT_SECRET
+# (see .env.example).
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: researchpilot
+      MYSQL_USER: researchpilot
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - mysqldata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  backend: &backend
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: mysql+pymysql://researchpilot:${MYSQL_PASSWORD}@mysql:3306/researchpilot?charset=utf8mb4
+      REDIS_URL: redis://redis:6379/0
+      TASK_BACKEND: celery
+      CHROMA_PATH: /app/data/chroma
+      ENVIRONMENT: production
+      CORS_ORIGINS: http://localhost:8080
+    volumes:
+      - chroma:/app/data
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+      retries: 10
+
+  worker:
+    <<: *backend
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    healthcheck:
+      disable: true
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  mysqldata:
+  chroma:
