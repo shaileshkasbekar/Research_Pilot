@@ -27,5 +27,10 @@ DEPTH_CONFIGS: dict[str, DepthConfig] = {
 }
 
 
+def max_sources(state: dict) -> int:
+    """Source budget for this run: the depth preset, or a larger budget for follow-up rounds."""
+    return state.get("source_budget") or get_depth(state.get("depth")).max_sources
+
+
 def get_depth(depth: str | None) -> DepthConfig:
     return DEPTH_CONFIGS.get(depth or "quick", DEPTH_CONFIGS["quick"])

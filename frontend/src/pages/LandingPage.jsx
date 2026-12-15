@@ -4,14 +4,19 @@ import {
   Briefcase,
   Code2,
   Compass,
+  Eye,
+  GitCompareArrows,
   FileDown,
   FileSearch,
   Globe,
   GraduationCap,
   LineChart,
   Lock,
+  Network,
   PenLine,
   Quote,
+  Radio,
+  RefreshCw,
   Scale,
   ShieldCheck,
   Sparkles,
@@ -28,7 +33,15 @@ const AGENTS = [
   { icon: FileSearch, name: "Evidence Extractor", text: "Pulls facts and statistics with a verbatim quote, automatically checked against the page." },
   { icon: ShieldCheck, name: "Fact Verifier", text: "Retrieves passages from other sources to support or contradict every claim." },
   { icon: Scale, name: "Research Analyst", text: "Compares findings, explains disagreements and surfaces research gaps." },
+  { icon: Eye, name: "Perspective Analyst", text: "Reviews the same evidence from technical, business, ethical and critical viewpoints." },
   { icon: PenLine, name: "Report Writer", text: "Writes a structured report; a validator rejects any citation that doesn't exist." },
+];
+
+const V2 = [
+  { icon: RefreshCw, title: "Follow-up research", text: "Ask new questions on a finished project. Evidence is kept, and the new report version lists exactly what changed." },
+  { icon: Network, title: "Knowledge graph", text: "Explore how questions, claims and sources connect, including which sources support or contradict each claim." },
+  { icon: GitCompareArrows, title: "Report comparison", text: "Compare versions or projects: new claims, changed verification results, new contradictions." },
+  { icon: Radio, title: "Live execution", text: "Watch the agents work in real time through a server-sent event stream. No fake progress bars." },
 ];
 
 const TRUST = [
@@ -123,7 +136,7 @@ export default function LandingPage() {
               <a href="#how" className="btn-secondary px-6 py-3 text-base">See how it works</a>
             </div>
             <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3 text-sm text-slate-500">
-              {["Clickable citations", "Contradiction detection", "PDF export"].map((t) => (
+              {["Clickable citations", "Contradiction detection", "PDF · Word · Markdown"].map((t) => (
                 <span key={t} className="flex items-center gap-2">
                   <UserCheck className="h-4 w-4 text-emerald-500" /> {t}
                 </span>
@@ -139,7 +152,7 @@ export default function LandingPage() {
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
             <p className="eyebrow">How it works</p>
-            <h2 className="mt-3 text-3xl font-extrabold sm:text-4xl">Six specialised agents, one reliable report</h2>
+            <h2 className="mt-3 text-3xl font-extrabold sm:text-4xl">Seven specialised agents, one reliable report</h2>
             <p className="mt-4 text-slate-600">
               A LangGraph workflow coordinates the agents. It loops back for more evidence when results are thin, and pauses
               for your approval when you want control.
@@ -156,6 +169,27 @@ export default function LandingPage() {
                 </span>
                 <h3 className="relative mt-5 text-lg font-bold">{name}</h3>
                 <p className="relative mt-2 text-sm leading-relaxed text-slate-600">{text}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* What's new */}
+      <section className="pb-24">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <div className="mx-auto max-w-2xl text-center">
+            <p className="eyebrow">New in 2.0</p>
+            <h2 className="mt-3 text-3xl font-extrabold sm:text-4xl">Research that keeps going</h2>
+          </div>
+          <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {V2.map(({ icon: Icon, title, text }) => (
+              <div key={title} className="card card-hover p-6">
+                <span className="grid h-11 w-11 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <h3 className="mt-4 font-bold">{title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600">{text}</p>
               </div>
             ))}
           </div>

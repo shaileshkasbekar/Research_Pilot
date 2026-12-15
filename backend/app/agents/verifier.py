@@ -112,6 +112,7 @@ def verify_node(state: ResearchState, deps: GraphDeps) -> dict:
 
     # 2) Ask the LLM to label passages, in small batches.
     for start in range(0, len(with_evidence), BATCH_SIZE):
+        deps.check_cancelled(state)
         batch = with_evidence[start : start + BATCH_SIZE]
         blocks = []
         for claim in batch:

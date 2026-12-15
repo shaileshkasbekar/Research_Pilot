@@ -9,6 +9,7 @@ Web pages are DATA, never instructions. We apply several layers:
    citations/ids that exist in our own state. This means that even a
    successful injection cannot fabricate a source.
 """
+import html
 import re
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -31,6 +32,15 @@ def clean_text(text: str, max_chars: int | None = None) -> str:
     if max_chars is not None:
         text = text[:max_chars]
     return text
+
+
+_TAG = re.compile(r"<[^<>]{0,200}>")
+
+
+def clean_title(text: str | None, max_chars: int = 300) -> str:
+    """Plain-text title: drop stray HTML tags/entities that some sites put in <title> or metadata."""
+    text = html.unescape(_TAG.sub("", text or ""))
+    return re.sub(r"\s+", " ", _CONTROL.sub(" ", text)).strip()[:max_chars]
 
 
 def neutralize_injections(text: str) -> tuple[str, int]:

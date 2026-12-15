@@ -27,6 +27,7 @@ export function AuthProvider({ children }) {
     () => ({
       user,
       loading,
+      setUser,
       login: (email, password) => authService.login({ email, password }).then(handleAuth),
       register: (fullName, email, password) =>
         authService.register({ full_name: fullName, email, password }).then(handleAuth),

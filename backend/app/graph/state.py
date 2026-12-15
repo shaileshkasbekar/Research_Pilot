@@ -17,6 +17,8 @@ class ResearchState(TypedDict, total=False):
     depth: str  # quick | detailed | deep
     require_approval: bool
     plan_approved: bool
+    follow_up: bool  # True when extending a completed project with new questions
+    source_budget: int  # overrides the depth's max_sources (used by follow-up rounds)
 
     # --- planning ---
     plan: dict
@@ -36,6 +38,7 @@ class ResearchState(TypedDict, total=False):
 
     # --- analysis & report ---
     analysis: dict
+    perspectives: dict  # technical / business / ethical / critical views
     draft_report: dict
     report_attempts: int
     citation_feedback: list[str]

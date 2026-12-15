@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 
 /**
  * Theme preference: "light" | "dark" | "system" (follows the operating system).
+ * ResearchPilot is dark-first: with no saved choice the dark theme is used.
  * The resolved theme is applied as class="dark" on <html>; all colors then switch
  * through the CSS variables in theme-dark.css. index.html applies the stored
  * preference before React loads, so there is no flash of the wrong theme.
@@ -12,7 +13,7 @@ const media = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 function readPreference() {
   const stored = localStorage.getItem(STORAGE_KEY);
-  return stored === "light" || stored === "dark" ? stored : "system";
+  return stored === "light" || stored === "system" ? stored : "dark";
 }
 
 export function ThemeProvider({ children }) {
@@ -35,8 +36,7 @@ export function ThemeProvider({ children }) {
 
   const choose = useCallback((value) => {
     setPreference(value);
-    if (value === "system") localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, value);
+    localStorage.setItem(STORAGE_KEY, value);
   }, []);
 
   const value = useMemo(

@@ -104,3 +104,31 @@
 @utility skeleton {
   @apply rounded-lg bg-linear-to-r from-slate-100 via-slate-200/70 to-slate-100 bg-[length:200%_100%] animate-shimmer;
 }
+
+/* ───────────────── Data-viz tokens (validated palette; dark steps selected, not flipped) ───────────────── */
+.viz {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --seq-low: #84b9f3;
+  --seq-mid: #338ced;
+  --seq-high: #1b64be;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+}
+.dark .viz {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --seq-low: #1757ac;
+  --seq-mid: #338ced;
+  --seq-high: #84b9f3;
+  --grid: rgba(255, 255, 255, 0.07);
+  --axis: rgba(255, 255, 255, 0.18);
+}
+
+/* App shell scrollbars */
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-300) transparent;
+}

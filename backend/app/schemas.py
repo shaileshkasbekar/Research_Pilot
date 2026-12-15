@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.tools.sanitize import clean_title
+
 
 def _as_utc(value: datetime) -> datetime:
     """MySQL/SQLite return naive datetimes; all stored times are UTC, so label them as such."""
@@ -34,6 +36,27 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     email: EmailStr
+    password: str = Field(min_length=1, max_length=72)
+
+
+class ProfileUpdate(BaseModel):
+    full_name: str = Field(min_length=1, max_length=120)
+
+    @field_validator("full_name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Name cannot be empty")
+        return v
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=72)
+    new_password: str = Field(min_length=8, max_length=72)
+
+
+class DeleteAccountRequest(BaseModel):
     password: str = Field(min_length=1, max_length=72)
 
 
@@ -78,6 +101,23 @@ class QuestionEdit(BaseModel):
         return v
 
 
+class FollowUpRequest(BaseModel):
+    questions: list[str] = Field(min_length=1, max_length=5)
+
+    @field_validator("questions")
+    @classmethod
+    def clean_questions(cls, v: list[str]) -> list[str]:
+        out, seen = [], set()
+        for q in v:
+            q = " ".join(q.split())[:400]
+            if len(q) < 5:
+                raise ValueError("Each follow-up question needs at least 5 characters")
+            if q.lower() not in seen:
+                seen.add(q.lower())
+                out.append(q)
+        return out
+
+
 class ApproveRequest(BaseModel):
     questions: list[QuestionEdit] | None = Field(default=None, min_length=1, max_length=10)
 
@@ -102,6 +142,15 @@ class SourceOut(ORMModel):
     credibility_reason: str | None
     fetch_status: str
     found_by_query: str | None
+    author: str | None = None
+    source_type: str = "unknown"
+    evaluation: dict | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _plain_title(cls, value: str) -> str:
+        # Older rows may hold titles with markup in them; always serve plain text.
+        return clean_title(value) or value
 
 
 class VerificationOut(ORMModel):
@@ -142,12 +191,15 @@ class ProjectSummary(ORMModel):
     completed_at: UTCDateTime | None
     error_message: str | None
     metrics: dict | None
+    follow_up_round: int = 0
     report_available: bool = False
 
 
 class ProjectDetail(ProjectSummary):
     plan: dict | None
     analysis: dict | None
+    perspectives: dict | None = None
+    follow_up: dict | None = None
     questions: list[QuestionOut]
     sources: list[SourceOut]
     claims: list[ClaimOut]
@@ -161,6 +213,8 @@ class ReportOut(ORMModel):
     title: str
     content: dict
     citation_stats: dict | None
+    origin: str = "initial"
+    changes: dict | None = None
     created_at: UTCDateTime
 
 
@@ -168,4 +222,31 @@ class ReportVersionOut(ORMModel):
     id: int
     version: int
     title: str
+    origin: str = "initial"
     created_at: UTCDateTime
+
+
+class ProjectPage(BaseModel):
+    items: list[ProjectSummary]
+    total: int
+    page: int
+    page_size: int
+
+
+class StreamTokenOut(BaseModel):
+    token: str
+    expires_in: int
+
+
+class ProgressOut(BaseModel):
+    id: int
+    status: str
+    current_stage: str | None
+    stage_index: int
+    stage_count: int
+    stage_label: str
+    percent: int
+    counts: dict
+    error_message: str | None
+    follow_up: dict | None
+    last_log_id: int

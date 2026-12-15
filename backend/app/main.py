@@ -14,11 +14,11 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.database.session import init_db
 from app.logging_config import setup_logging
-from app.routes import auth, health, reports, research
+from app.routes import auth, health, reports, research, stats, stream
 from app.services import task_runner
 
 settings = get_settings()
-setup_logging(settings.log_level)
+setup_logging(settings.log_level, settings.log_format)
 logger = logging.getLogger("researchpilot")
 
 
@@ -33,7 +33,7 @@ async def lifespan(_: FastAPI):
     task_runner.shutdown()
 
 
-app = FastAPI(title="ResearchPilot API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="ResearchPilot API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -60,5 +60,7 @@ async def unhandled_error_handler(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=500, content={"detail": "Internal server error. Please try again."})
 
 
-for router in (health.router, auth.router, research.router, reports.router):
+for router in (
+    health.router, auth.router, research.router, stream.router, reports.router, reports.compare_router, stats.router
+):
     app.include_router(router)

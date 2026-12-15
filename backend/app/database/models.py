@@ -72,6 +72,7 @@ class ResearchProject(TimestampMixin, Base):
         CheckConstraint(_in("depth", DEPTHS), name="ck_project_depth"),
         CheckConstraint(_in("status", PROJECT_STATUSES), name="ck_project_status"),
         Index("ix_projects_owner_created", "owner_id", "created_at"),
+        Index("ix_projects_owner_status", "owner_id", "status"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -83,6 +84,12 @@ class ResearchProject(TimestampMixin, Base):
     require_plan_approval: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     plan: Mapped[dict | None] = mapped_column(JSON)
     analysis: Mapped[dict | None] = mapped_column(JSON)
+    # v2: technical / business / ethical / critical viewpoints, each tied to cited claims
+    perspectives: Mapped[dict | None] = mapped_column(JSON)
+    # v2: follow-up research. `follow_up_round` counts completed follow-ups; `follow_up` holds
+    # the pending request ({"question_positions": [...], "requested_at": ...}) while it runs.
+    follow_up_round: Mapped[int] = mapped_column(Integer, default=0, nullable=False, server_default="0")
+    follow_up: Mapped[dict | None] = mapped_column(JSON)
     metrics: Mapped[dict | None] = mapped_column(JSON)
     error_message: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -145,6 +152,11 @@ class Source(Base):
     credibility_score: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
     credibility_label: Mapped[str] = mapped_column(String(16), default="medium", nullable=False)
     credibility_reason: Mapped[str | None] = mapped_column(Text)
+    # v2 source evaluation: author (when the page states one), primary/secondary/tertiary,
+    # and the transparent factor breakdown behind the credibility indicator.
+    author: Mapped[str | None] = mapped_column(String(255))
+    source_type: Mapped[str] = mapped_column(String(16), default="unknown", nullable=False, server_default="unknown")
+    evaluation: Mapped[dict | None] = mapped_column(JSON)
     fetch_status: Mapped[str] = mapped_column(String(16), default="full", nullable=False)  # full | snippet
     found_by_query: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -182,7 +194,7 @@ class Verification(TimestampMixin, Base):
     evidence_id: Mapped[int] = mapped_column(
         ForeignKey("evidence.id", ondelete="CASCADE"), nullable=False, unique=True
     )
-    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
     supporting_sources: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     contradicting_sources: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     explanation: Mapped[str | None] = mapped_column(Text)
@@ -203,11 +215,16 @@ class Report(Base):
     content: Mapped[dict] = mapped_column(JSON, nullable=False)
     markdown: Mapped[str] = mapped_column(LongText, nullable=False)
     citation_stats: Mapped[dict | None] = mapped_column(JSON)
+    # v2: why this version exists, origin = initial | follow_up, and what changed versus the previous version
+    origin: Mapped[str] = mapped_column(String(16), default="initial", nullable=False, server_default="initial")
+    changes: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class AgentLog(Base):
     __tablename__ = "agent_logs"
+    # The live event stream reads "logs of project X with id > last seen", so index both columns together.
+    __table_args__ = (Index("ix_logs_project_id_id", "project_id", "id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(

@@ -72,7 +72,8 @@ def test_research_lifecycle_and_report_export(client):
     assert md.status_code == 200 and "## References" in md.text
 
     history = client.get("/api/research", headers=headers).json()
-    assert history[0]["id"] == pid and history[0]["report_available"]
+    assert history["total"] == 1
+    assert history["items"][0]["id"] == pid and history["items"][0]["report_available"]
 
     # Authorization: another user cannot see this project.
     other, _ = register(client)

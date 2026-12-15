@@ -17,14 +17,14 @@
       │ (route_after_verify)               │
       ├─ gap_search ───────────────────────┘
       ▼
-   analyze ─► write_report ─► validate_citations
+   analyze ─► perspectives ─► write_report ─► validate_citations
                    ▲                 │ (route_after_validation)
                    └──── rewrite ────┤
                                      ▼
                                     END
 
 Design notes:
-- 6 agents map to 9 nodes. Cheap deterministic steps (gap search, citation validation)
+- 7 agents map to 10 nodes. Cheap deterministic steps (gap search, citation validation)
   are plain functions, not LLM agents.
 - Nodes are pure: they read state and return a partial update. Persistence to the
   database happens outside the graph (services/research_runner.py), which keeps
@@ -38,11 +38,12 @@ from langgraph.graph import END, START, StateGraph
 from app.agents.analyst import analyze_node
 from app.agents.citation_validator import validate_citations_node
 from app.agents.extractor import extract_node
+from app.agents.perspectives import perspectives_node
 from app.agents.planner import planner_node
 from app.agents.reporter import write_report_node
 from app.agents.researcher import gap_search_node, refine_queries_node, research_node
 from app.agents.verifier import verify_node
-from app.graph.deps import GraphDeps
+from app.graph.deps import GraphDeps, RunCancelled
 from app.graph.routing import (
     route_after_extract,
     route_after_plan,
@@ -70,6 +71,8 @@ def _wrap(name: str, fn, deps: GraphDeps, critical: bool):
         started = time.perf_counter()
         try:
             update = fn(state, deps) or {}
+        except RunCancelled:
+            raise  # never swallowed, even by non-critical nodes
         except Exception as exc:  # noqa: BLE001
             logger.exception("Node %s failed", name)
             if critical:
@@ -95,6 +98,7 @@ def build_graph(deps: GraphDeps):
         "verify": (verify_node, False),
         "gap_search": (gap_search_node, False),
         "analyze": (analyze_node, False),
+        "perspectives": (perspectives_node, False),
         "write_report": (write_report_node, True),
         "validate_citations": (validate_citations_node, True),
     }
@@ -108,7 +112,8 @@ def build_graph(deps: GraphDeps):
     g.add_edge("refine_queries", "research")
     g.add_conditional_edges("verify", route_after_verify, {"gap_search": "gap_search", "analyze": "analyze"})
     g.add_edge("gap_search", "research")
-    g.add_edge("analyze", "write_report")
+    g.add_edge("analyze", "perspectives")
+    g.add_edge("perspectives", "write_report")
     g.add_edge("write_report", "validate_citations")
     g.add_conditional_edges("validate_citations", route_after_validation, {"done": END, "rewrite": "write_report"})
     return g.compile()
@@ -122,12 +127,13 @@ def get_graph():
     global _graph
     if _graph is None:
         from app.llm.client import LLMService
+        from app.services.cancellation import is_cancelled
         from app.rag.vector_store import VectorStore
         from app.tools.fetcher import PageFetcher
         from app.tools.search import WebSearchTool
 
         _graph = build_graph(
-            GraphDeps(llm=LLMService(), search=WebSearchTool(), fetcher=PageFetcher(), vector_store=VectorStore())
+            GraphDeps(llm=LLMService(), search=WebSearchTool(), fetcher=PageFetcher(), vector_store=VectorStore(), is_cancelled=is_cancelled)
         )
     return _graph
 

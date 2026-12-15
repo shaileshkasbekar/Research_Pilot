@@ -11,6 +11,8 @@ RUN pip install -r requirements.txt
 
 COPY app ./app
 COPY eval ./eval
+COPY alembic.ini ./
+COPY migrations ./migrations
 
 # Run as an unprivileged user.
 RUN useradd --create-home appuser && mkdir -p /app/data && chown -R appuser /app

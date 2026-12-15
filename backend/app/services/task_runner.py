@@ -11,8 +11,9 @@ Two interchangeable backends:
 """
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select
 
 from app.config import get_settings
 from app.database.models import AgentLog, ResearchProject
@@ -38,24 +39,39 @@ def submit_research(project_id: int) -> None:
 
 
 def recover_interrupted_runs() -> None:
-    """With the thread backend, runs in progress die with the process. Mark them failed on startup."""
-    if get_settings().task_backend != "thread":
-        return
+    """Mark runs that can no longer finish as failed (or restore completed follow-ups).
+
+    - thread backend: every active run died with the previous process.
+    - celery backend: workers survive API restarts, so only runs with no new log
+      for `stale_run_minutes` are treated as stuck.
+    """
+    settings = get_settings()
     with SessionLocal() as db:
-        ids = db.scalars(
-            select(ResearchProject.id).where(ResearchProject.status.in_(("queued", "planning", "running")))
-        ).all()
-        if not ids:
-            return
-        db.execute(
-            update(ResearchProject)
-            .where(ResearchProject.id.in_(ids))
-            .values(status="failed", error_message="Interrupted by a server restart. Please start a new research run.")
-        )
-        for pid in ids:
-            db.add(AgentLog(project_id=pid, agent="system", level="error", message="Interrupted by a server restart"))
+        active = select(ResearchProject).where(ResearchProject.status.in_(("queued", "planning", "running")))
+        projects = db.scalars(active).all()
+        if settings.task_backend == "celery":
+            cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=settings.stale_run_minutes)
+            stuck = []
+            for p in projects:
+                last = db.scalar(select(func.max(AgentLog.created_at)).where(AgentLog.project_id == p.id)) or p.created_at
+                if last is not None and last.replace(tzinfo=None) < cutoff:
+                    stuck.append(p)
+            projects = stuck
+        for p in projects:
+            follow = dict(p.follow_up or {})
+            if follow.get("status") == "queued":
+                # A follow-up round died: the previous report is still valid.
+                follow["status"] = "failed"
+                p.follow_up = follow
+                p.status = "completed"
+                p.error_message = "Follow-up research was interrupted by a server restart."
+            else:
+                p.status = "failed"
+                p.error_message = "Interrupted by a server restart. Please start a new research run."
+            db.add(AgentLog(project_id=p.id, agent="system", level="error", message="Interrupted by a server restart"))
         db.commit()
-        logger.warning("Marked %d interrupted research runs as failed", len(ids))
+        if projects:
+            logger.warning("Recovered %d interrupted research runs", len(projects))
 
 
 def shutdown() -> None:

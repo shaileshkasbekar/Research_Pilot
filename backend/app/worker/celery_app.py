@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.logging_config import setup_logging
 
 settings = get_settings()
-setup_logging(settings.log_level)
+setup_logging(settings.log_level, settings.log_format)
 
 celery_app = Celery("researchpilot", broker=settings.redis_url, backend=settings.redis_url)
 celery_app.conf.update(

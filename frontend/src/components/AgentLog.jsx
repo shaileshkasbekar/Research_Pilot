@@ -6,6 +6,7 @@ const AGENTS = {
   extractor: ["Extractor", "text-violet-300 bg-violet-400/10"],
   verifier: ["Verifier", "text-emerald-300 bg-emerald-400/10"],
   analyst: ["Analyst", "text-amber-300 bg-amber-400/10"],
+  perspectives: ["Perspectives", "text-orange-300 bg-orange-400/10"],
   reporter: ["Writer", "text-fuchsia-300 bg-fuchsia-400/10"],
   citation_validator: ["Citations", "text-teal-300 bg-teal-400/10"],
   system: ["System", "text-slate-300 bg-slate-400/10"],

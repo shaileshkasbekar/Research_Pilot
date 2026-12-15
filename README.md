@@ -2,10 +2,24 @@
 
 ResearchPilot turns a research question into a cited report. It plans the research, searches the web,
 extracts claims, checks each claim against other sources, analyses agreements and contradictions, and writes a
-report with clickable citations. Reports can be downloaded as PDF or Markdown.
+report with clickable citations. Reports can be downloaded as PDF, Word (DOCX) or Markdown.
 
 **Core rule:** every claim in a report is linked to a passage that was actually retrieved, or it is explicitly marked
 unverified or uncited. The language model's confidence is never treated as evidence.
+
+### What's new in 2.0
+| Area | What it does |
+|---|---|
+| **Live execution (SSE)** | The workspace streams real progress, stage and logs from the server over Server-Sent Events, using a short-lived, project-scoped stream token. If the stream fails it falls back to polling. Percentages come from real pipeline stages, not timers. |
+| **Multi-perspective analysis** | A new agent reviews the verified evidence from technical, business, ethical and critical angles. Every point must cite collected sources, and the "evidence level" is capped by how many cited claims were actually corroborated. |
+| **Follow-up research** | Ask up to 5 new questions on a finished project (max 3 rounds). Only the new questions are searched; the report is rewritten as a new version with a "What changed" section (new claims, status changes, new sources, contradictions). |
+| **Report comparison** | Compare two versions of a project, or two different projects: claims added/removed/changed status, sources, contradictions, conclusion, verification counts. |
+| **Knowledge graph** | Interactive graph of topic → questions → claims → sources with support/contradiction links, filters, search, zoom and pan. |
+| **Source evaluation** | Credibility is now multi-factor (domain, recency, author, primary vs secondary, evidence quality, independence), with the reasoning shown per source. |
+| **Research-gap intelligence** | Per-question evidence coverage, single-source claims, contested claims and snippet-only share, computed from real data. |
+| **Dashboards** | Dashboard, usage and evaluation pages built only from your own runs and real eval result files: nothing estimated. |
+| **Exports** | PDF, DOCX and Markdown, all including the new sections. |
+| **Engineering** | Alembic migrations (applied automatically on startup), rate limiting, in-run cancellation, JSON logs, health details, indexes, SSRF protection on every redirect, CSP headers, typed JWTs. |
 
 ---
 
@@ -103,7 +117,7 @@ LangGraph models the workflow as a **graph of nodes that share one state object*
 
 Every loop has a limit set by the depth preset (`graph/depth.py`), so every run ends.
 
-**Agents and nodes.** The 6 agents map to 9 nodes. Only the steps that need judgement call the LLM. Query refinement
+**Agents and nodes.** The 7 agents map to 10 nodes. Only the steps that need judgement call the LLM. Query refinement
 on failure, gap search, citation validation, reference building and the methodology section are deterministic code.
 That is cheaper, faster and cannot hallucinate.
 
@@ -114,10 +128,11 @@ That is cheaper, faster and cannot hallucinate.
 | Information Extraction | `extract` | fast model (gpt-oss-20b) |
 | Fact Verification | `verify` | RAG + fast-model labels + deterministic status |
 | Research Analyst | `analyze` | main model |
+| Perspective Analyst (2.0) | `perspectives` (runs after `analyze`) | main model; confidence capped by verified evidence |
 | Report Generation | `write_report` + `validate_citations` | main model + deterministic validator |
 
 **Error policy.** Planner, research, report and validation are *critical*: if one fails, the run fails with a clear
-message. Extraction, verification and analysis are *non-critical*: if one fails, it is logged and the run continues
+message. Extraction, verification, analysis and perspectives are *non-critical*: if one fails, it is logged and the run continues
 with the data it has. A single failing website or source never stops a run.
 
 **Human in the loop.** With "review the plan first" ticked, the graph ends after `planner` and the status becomes
@@ -206,11 +221,15 @@ Open http://localhost:5173, register, and start a **Quick** research run.
 cd backend
 .\.venv\Scripts\python.exe -m pytest
 ```
-The 27 tests cover URL deduplication, the injection sanitizer, quote checking, credibility scoring, chunking,
+The 45 tests cover URL deduplication, the injection sanitizer, quote checking, credibility scoring, chunking,
 verification status rules, citation validation, every routing decision, the **full LangGraph workflow with fake
 services** (deduplication, failed pages, invented quotes, invented passage IDs, invented citations, invented
 contradiction sources), plan-approval pause and resume, auth, authorization (users can't see each other's projects),
-PDF and Markdown export, and deletion.
+PDF and Markdown export, and deletion. Version 2.0 adds tests for perspectives (including the confidence cap),
+gap analysis, follow-up versions and their limits, report comparison and its authorization, the knowledge graph,
+progress/logs, DOCX export, pagination, the SSE stream and stream-token scoping, dashboard/usage/eval stats, profile,
+password and account deletion, login rate limiting, SSRF blocking, source evaluation rules, title cleaning and the
+v1 → v2 database migration.
 
 ### Evaluation (real Groq + real web search)
 ```powershell
@@ -220,8 +239,13 @@ python -m eval.run_eval --limit 2        # + 2 full research runs
 ```
 This reports verification accuracy, contradiction precision and recall, source relevance, reference-domain hit
 rate, citation correctness, claim support rate, unsupported-claim rate, uncited-paragraph rate, completion time and
-workflow failure rate. Results are saved to `backend/eval/results/*.json`. Add your own cases to
-`eval/dataset.json`.
+workflow failure rate. Results are saved to `backend/eval/results/*.json`, and the **Usage & evaluation** page shows them. It shows
+nothing until you have actually run the suite. Add your own cases to `eval/dataset.json`.
+
+### Database migrations
+The schema is managed by Alembic and upgraded automatically when the backend starts. An existing 1.x database is
+detected, marked as the baseline (`0001`) and upgraded to `0002`. Nothing is dropped, and existing projects and reports are
+kept. To run it by hand: `cd backend; .\.venv\Scripts\python.exe -m alembic upgrade head`.
 
 ---
 
@@ -252,7 +276,16 @@ store.
 | POST | `/api/research/{id}/approve` | Approve (optionally edited) plan `{questions?}` |
 | POST | `/api/research/{id}/cancel` · DELETE `/api/research/{id}` | Cancel / delete |
 | GET | `/api/research/{id}/report[?version=n]` · `/reports` | Report JSON / versions |
-| GET | `/api/research/{id}/report/pdf` · `/report/markdown` | Downloads |
+| GET | `/api/research/{id}/report/pdf` · `/report/markdown` · `/report/docx` | Downloads |
+| GET | `/api/research?page=&page_size=&q=&status=` | Paginated history `{items, total, page, page_size}` |
+| POST | `/api/research/{id}/follow-up` | Follow-up research `{questions: [...]}` → 202 (409 if not completed, 429 past the round limit) |
+| GET | `/api/research/{id}/progress` · `/logs?after_id=` · `/graph` | Progress snapshot, incremental logs, knowledge graph |
+| POST | `/api/research/{id}/stream-token` | Short-lived token for the live stream |
+| GET | `/api/research/{id}/events?token=` | Server-Sent Events: `progress`, `logs`, `done` |
+| GET | `/api/reports/compare?base_project_id=&target_project_id=&base_version=&target_version=` | Report diff |
+| GET | `/api/stats/dashboard?days=` · `/api/stats/usage` · `/api/eval/results` | Dashboard, usage and evaluation data |
+| PATCH | `/api/auth/me` · POST `/api/auth/me/password` · DELETE `/api/auth/me` | Profile, password, delete account |
+| GET | `/api/health` | Version, uptime, DB latency, schema revision |
 
 ---
 
@@ -276,18 +309,17 @@ store.
 
 | Version | Feature | Status |
 |---|---|---|
-| V1 | Auth, topic input, depth levels, planning, multi-source search, extraction, reports, clickable citations, PDF, history | ✅ |
-| V2 | Claim verification, credibility indicators, contradiction detection, evidence comparison, research gaps, follow-up questions, RAG, progress monitoring | ✅ |
-| V3 | Dynamic planning, query refinement, conditional execution, human-in-the-loop, persistent workflows | ✅ |
-| V3 | Report versioning | ⚙️ Schema and API support versions; a "regenerate report" action is the next step |
-| V3 | Multiple research perspectives | ⏳ Next: run the analyst with several viewpoints |
-| V4 | Usage limits | ✅ Daily per-user limit |
-| V4 | Markdown export | ✅ |
-| V4 | Workspaces, sharing, DOCX, report comparison, scheduled updates, subscriptions | ⏳ |
+| 1.x | Auth, depth levels, planning, search, extraction, verification, credibility, contradictions, gaps, RAG, plan approval, versions, PDF/Markdown, usage limit | ✅ |
+| 2.0 | SSE live execution, multi-perspective analysis, follow-up research with change tracking, report comparison, knowledge graph, multi-factor source evaluation, gap intelligence, DOCX, dashboards, evaluation page | ✅ |
+| 2.0 | Alembic, rate limiting, in-run cancellation, JSON logs, SSRF/CSP/JWT hardening, pagination | ✅ |
 
-Suggested next steps:
-1. Alembic migrations, to replace `create_all`.
-2. Server-Sent Events, to replace polling.
-3. A report-regeneration endpoint.
-4. Shareable read-only report links.
-5. DOCX export with `python-docx`.
+**Known limitations**
+- Language-model token usage is not recorded, so the usage page does not show it.
+- Cancellation is checked between searches, fetches and batches; an LLM call already in flight finishes first.
+- The knowledge graph shows at most 150 claims.
+- SSRF checks resolve DNS before fetching; a DNS-rebinding attack between check and connect is still theoretically possible.
+- The SSE token travels in the query string (EventSource cannot send headers); it is short-lived and scoped to one project.
+- Reports created before 2.0 have no claims snapshot, so comparing against them falls back to sources and counts.
+- There are no frontend unit tests or browser end-to-end tests yet.
+
+Suggested next steps: token accounting per run, shareable read-only report links, scheduled re-runs of a project.

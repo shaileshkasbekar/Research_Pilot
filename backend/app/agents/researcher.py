@@ -9,11 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pydantic import BaseModel, Field
 
 from app.agents.prompts import REFINE_SYSTEM
-from app.graph.deps import GraphDeps
-from app.graph.depth import get_depth
+from app.graph.deps import GraphDeps, RunCancelled
+from app.graph.depth import get_depth, max_sources
 from app.graph.state import ResearchState, log
-from app.tools.credibility import assess_credibility
-from app.tools.sanitize import clean_text, sanitize_web_content
+from app.tools.credibility import evaluate_source
+from app.tools.sanitize import clean_text, clean_title, sanitize_web_content
 from app.tools.url_utils import content_hash, get_domain, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ def research_node(state: ResearchState, deps: GraphDeps) -> dict:
     done = {q.lower() for q in state.get("search_queries_done") or []}
     queries = [q for q in state.get("pending_queries") or [] if q.lower() not in done]
     iteration = (state.get("iteration") or 0) + 1
-    remaining = cfg.max_sources - len(existing)
+    remaining = max_sources(state) - len(existing)
     logs = []
     base = {"pending_queries": [], "iteration": iteration, "search_queries_done": queries}
 
@@ -53,6 +53,7 @@ def research_node(state: ResearchState, deps: GraphDeps) -> dict:
             logs.append(log("researcher", f"Search failed for '{query}': {exc}", "warning"))
             return []
 
+    deps.check_cancelled(state)
     with ThreadPoolExecutor(max_workers=4) as pool:
         per_query = list(pool.map(run_search, queries))
     logs.append(log("researcher", f"Ran {len(queries)} searches (round {iteration})", queries=queries))
@@ -70,6 +71,13 @@ def research_node(state: ResearchState, deps: GraphDeps) -> dict:
 
     def fetch(item):
         query, result, norm = item
+        if cancelled:
+            return item, None, None, 0, None, "cancelled"
+        try:
+            deps.check_cancelled(state)
+        except RunCancelled:
+            cancelled.append(True)
+            return item, None, None, 0, None, "cancelled"
         try:
             page = deps.fetcher.fetch(result.url)
             text, removed = sanitize_web_content(page.text, MAX_STORED_CONTENT)
@@ -83,8 +91,11 @@ def research_node(state: ResearchState, deps: GraphDeps) -> dict:
             return item, page, snippet, removed, "snippet", reason
         return item, None, None, 0, None, reason
 
+    cancelled: list[bool] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         fetched = list(pool.map(fetch, candidates))
+    if cancelled:
+        raise RunCancelled()
 
     seen_hashes = {s.get("content_hash") for s in existing}
     new_sources, failed, injections = [], 0, 0
@@ -103,26 +114,45 @@ def research_node(state: ResearchState, deps: GraphDeps) -> dict:
         injections += removed
         domain = get_domain(result.url)
         published = (page.published_date if page else None) or result.published_date
-        cred = assess_credibility(domain, has_date=bool(published), full_content=status == "full")
         new_sources.append(
             {
                 "id": next_id,
                 "url": result.url,
                 "normalized_url": norm,
-                "title": clean_text((page.title if page else None) or result.title or domain, 300),
+                "title": clean_title((page.title if page else None) or result.title or domain) or domain,
                 "domain": domain,
                 "published_date": (published or None) and str(published)[:32],
+                "author": clean_text(getattr(page, "author", None) or "", 255) or None,
                 "snippet": clean_text(result.snippet or "", 600),
                 "content": text,
                 "content_hash": digest,
-                "credibility_score": cred.score,
-                "credibility_label": cred.label,
-                "credibility_reason": cred.reason,
                 "fetch_status": status,
                 "query": query,
             }
         )
         next_id += 1
+
+    # Multi-factor evaluation needs the domain mix of ALL sources (independence factor).
+    domain_counts: dict[str, int] = {}
+    for src in existing + new_sources:
+        domain_counts[src["domain"]] = domain_counts.get(src["domain"], 0) + 1
+    for src in new_sources:
+        ev = evaluate_source(
+            domain=src["domain"],
+            url=src["url"],
+            text=src["content"],
+            fetch_status=src["fetch_status"],
+            published_date=src["published_date"],
+            author=src["author"],
+            same_domain_count=domain_counts[src["domain"]],
+        )
+        src.update(
+            credibility_score=ev["score"],
+            credibility_label=ev["label"],
+            credibility_reason=ev["factors"]["domain"]["reason"],
+            source_type=ev["source_type"],
+            evaluation=ev,
+        )
 
     logs.append(
         log(

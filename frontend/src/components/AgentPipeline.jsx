@@ -1,4 +1,4 @@
-import { BadgeCheck, Check, Compass, FileSearch, Globe, PenLine, Scale, ShieldCheck } from "lucide-react";
+import { BadgeCheck, Check, Compass, Eye, FileSearch, Globe, PenLine, Scale, ShieldCheck } from "lucide-react";
 
 export const STEPS = [
   { key: "planner", label: "Plan", agent: "Research Planner", icon: Compass },
@@ -6,6 +6,7 @@ export const STEPS = [
   { key: "extract", label: "Extract", agent: "Evidence Extractor", icon: FileSearch },
   { key: "verify", label: "Verify", agent: "Fact Verifier", icon: ShieldCheck },
   { key: "analyze", label: "Analyze", agent: "Research Analyst", icon: Scale },
+  { key: "perspectives", label: "Perspectives", agent: "Multi-Perspective Analyst", icon: Eye },
   { key: "write_report", label: "Write", agent: "Report Writer", icon: PenLine },
   { key: "validate_citations", label: "Cite-check", agent: "Citation Validator", icon: BadgeCheck },
 ];
@@ -29,7 +30,7 @@ export default function AgentPipeline({ stage, status }) {
 
   return (
     <div className="overflow-x-auto pb-1">
-      <ol className="flex min-w-[640px] items-start">
+      <ol className="flex min-w-[720px] items-start">
         {STEPS.map((step, i) => {
           const done = i < active;
           const current = i === active && running;

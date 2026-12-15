@@ -46,11 +46,11 @@ export default function Navbar() {
         {user ? (
           <div className="flex items-center gap-2">
             <nav className="hidden items-center gap-1 sm:flex">
-              <NavLink to="/" end className={navLink}>
+              <NavLink to="/dashboard" className={navLink}>
                 <LayoutDashboard className="h-4 w-4" /> Dashboard
               </NavLink>
             </nav>
-            <Link to="/#new" onClick={() => setTimeout(() => document.getElementById("topic")?.focus(), 50)} className="btn-primary hidden px-3.5 py-2 sm:inline-flex">
+            <Link to="/research/new" className="btn-primary hidden px-3.5 py-2 sm:inline-flex">
               <Plus className="h-4 w-4" /> New research
             </Link>
             <ThemeToggle />

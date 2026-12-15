@@ -40,11 +40,39 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def init_db() -> None:
-    """Create tables if they do not exist.
+BASELINE_REVISION = "0001"
 
-    For a production system with evolving schemas, switch to Alembic migrations.
+
+def migrate(target_engine) -> None:
+    """Bring a database schema up to date with Alembic migrations.
+
+    Three cases:
+    - empty database            -> run every migration from scratch;
+    - database created by v1    -> tables exist but Alembic has never run, so the
+      (`create_all`, no history)   v1 schema is recorded as the baseline first,
+                                   then only the newer migrations are applied;
+    - migrated database         -> apply any migrations that are still missing.
+    Existing data is never dropped.
     """
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import inspect
+
     from app.database import models  # noqa: F401  (registers models on Base)
 
-    Base.metadata.create_all(bind=engine)
+    root = Path(__file__).resolve().parents[2]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    cfg.attributes["skip_logging"] = True  # keep the app's own logging configuration
+    with target_engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        tables = set(inspect(conn).get_table_names())
+        if "users" in tables and "alembic_version" not in tables:
+            command.stamp(cfg, BASELINE_REVISION)
+        command.upgrade(cfg, "head")
+
+
+def init_db() -> None:
+    migrate(engine)

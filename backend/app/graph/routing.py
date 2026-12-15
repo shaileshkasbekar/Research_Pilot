@@ -3,7 +3,7 @@
 Every loop is bounded by a counter from the depth config, so the graph
 always terminates.
 """
-from app.graph.depth import get_depth
+from app.graph.depth import get_depth, max_sources
 from app.graph.state import ResearchState
 
 
@@ -26,7 +26,7 @@ def route_after_extract(state: ResearchState) -> str:
     sources, claims = state.get("sources") or [], state.get("claims") or []
     if len(sources) >= cfg.min_sources and len(claims) >= cfg.min_claims:
         return "verify"
-    if (state.get("iteration") or 0) < cfg.max_iterations and len(sources) < cfg.max_sources:
+    if (state.get("iteration") or 0) < cfg.max_iterations and len(sources) < max_sources(state):
         return "refine"
     return "verify"  # budget exhausted: continue with what we have (reported as a limitation)
 
@@ -42,7 +42,7 @@ def route_after_verify(state: ResearchState) -> str:
     if (
         unverified / len(claims) > 0.5
         and (state.get("verify_rounds") or 0) < cfg.verify_rounds
-        and len(state.get("sources") or []) < cfg.max_sources
+        and len(state.get("sources") or []) < max_sources(state)
     ):
         return "gap_search"
     return "analyze"

@@ -25,6 +25,12 @@ _PDF_CHAR_MAP = str.maketrans(
         "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-",
         "\u00a0": " ", "\u202f": " ", "\u2007": " ", "\u2009": " ", "\u200a": " ",
         "\u200b": "", "\u2060": "", "\ufeff": "",
+        # Math symbols and sub/superscripts are missing from the base fonts (CO₂ -> CO2, ≥ -> >=).
+        "\u2264": "<=", "\u2265": ">=", "\u2248": "~", "\u2260": "!=", "\u2243": "~", "\u223c": "~",
+        "\u2192": "->", "\u2190": "<-", "\u2194": "<->", "\u00b1": "+/-", "\u2032": "'", "\u2033": '"',
+        **{chr(0x2080 + i): str(i) for i in range(10)},
+        **{"\u2070": "0", "\u00b9": "1", "\u00b2": "2", "\u00b3": "3"},
+        **{chr(0x2074 + i - 4): str(i) for i in range(4, 10)},
     }
 )
 
@@ -116,6 +122,14 @@ def render_report_pdf(report: dict) -> bytes:
             story.append(Paragraph(escape(title), st["h1"]))
             story.extend(_blocks(text, urls, st))
 
+    changes = report.get("changes")
+    if changes:
+        story.append(Paragraph(f"What Changed Since Version {changes.get('previous_version')}", st["h1"]))
+        if changes.get("follow_up_questions"):
+            story.append(Paragraph("Follow-up questions investigated:", st["body"]))
+            story.extend(_bullets(changes["follow_up_questions"], st))
+        story.extend(_bullets(changes.get("lines", []), st))
+
     section("Executive Summary", report.get("executive_summary", ""))
     section("Introduction", report.get("introduction", ""))
     section("Methodology", report.get("methodology", ""))
@@ -158,9 +172,39 @@ def render_report_pdf(report: dict) -> bytes:
             if c.get("possible_explanation"):
                 story.append(Paragraph(_rich(f"*Possible explanation:* {c['possible_explanation']}", urls), st["body"]))
 
+    persp = report.get("perspectives") or {}
+    views = [(n, persp.get(n) or {}) for n in ("technical", "business", "ethical", "critical")]
+    if any(v.get("summary") or v.get("key_points") for _, v in views):
+        story.append(Paragraph("Multi-Perspective Analysis", st["h1"]))
+        for name, view in views:
+            if not (view.get("summary") or view.get("key_points")):
+                continue
+            story.append(Paragraph(escape(f"{name.title()} perspective (evidence: {view.get('confidence', 'low')})"), st["h2"]))
+            story.extend(_blocks(view.get("summary", ""), urls, st))
+            story.extend(_blocks("\n".join(f"- {k}" for k in view.get("key_points", [])), urls, st))
+        for label, key in (("Where perspectives agree", "agreements"), ("Tensions and trade-offs", "disagreements")):
+            if persp.get(key):
+                story.append(Paragraph(label, st["h2"]))
+                story.extend(_blocks("\n".join(f"- {x}" for x in persp[key]), urls, st))
+
     if report.get("research_gaps"):
         story.append(Paragraph("Research Gaps", st["h1"]))
         story.extend(_bullets(report["research_gaps"], st))
+    coverage = (report.get("gap_analysis") or {}).get("questions") or []
+    if coverage:
+        story.append(Paragraph("Evidence Coverage by Research Question", st["h2"]))
+        data = [[Paragraph(f"<b>{h}</b>", st["small"]) for h in ("Question", "Claims", "Supported", "Contradicted", "Coverage")]]
+        for q in coverage:
+            data.append([Paragraph(escape(q["question"]), st["small"])] + [
+                Paragraph(escape(str(q[k])), st["small"]) for k in ("claims", "supported", "contradicted", "coverage")
+            ])
+        t = Table(data, colWidths=[doc.width * 0.44] + [doc.width * 0.14] * 4, repeatRows=1)
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef2ff")),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c7d2fe")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        story.append(t)
     section("Limitations", report.get("limitations", ""))
     story.extend(_bullets(report.get("automatic_limitations", []), st))
     section("Conclusion", report.get("conclusion", ""))

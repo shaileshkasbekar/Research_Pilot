@@ -85,6 +85,80 @@ def build_methodology(state: ResearchState) -> str:
     )
 
 
+def gap_intelligence(state: ResearchState) -> dict:
+    """Deterministic research-gap analysis from real evidence coverage (no LLM).
+
+    For every research question: how many claims answer it and how well they are
+    verified. Weakly covered questions, unresolved contradictions and claims that
+    rest on a single source are reported as concrete gaps.
+    """
+    verifications = state.get("verifications") or {}
+    sources = {s["id"]: s for s in state.get("sources") or []}
+    per_q = []
+    for q in state.get("questions") or []:
+        claims = [c for c in state.get("claims") or [] if c.get("question_index") == q["index"]]
+        statuses = [verifications.get(c["id"], {}).get("status", "unverified") for c in claims]
+        supported = statuses.count("supported") + statuses.count("partially_supported")
+        domains = {sources.get(c["source_id"], {}).get("domain") for c in claims} - {None}
+        if not claims:
+            coverage = "none"
+        elif supported >= 2 and len(domains) >= 2:
+            coverage = "strong"
+        elif supported >= 1:
+            coverage = "moderate"
+        else:
+            coverage = "weak"
+        per_q.append(
+            {
+                "index": q["index"],
+                "question": q["question"],
+                "claims": len(claims),
+                "supported": supported,
+                "contradicted": statuses.count("contradicted"),
+                "unverified": statuses.count("unverified"),
+                "independent_domains": len(domains),
+                "coverage": coverage,
+            }
+        )
+    claims = state.get("claims") or []
+    single_source = [
+        {"claim": c["claim"][:300], "source": c["source_id"]}
+        for c in claims
+        if verifications.get(c["id"], {}).get("status", "unverified") == "unverified"
+        and c.get("claim_type") in ("statistic", "finding")
+    ][:8]
+    contested = [
+        {"claim": c["claim"][:300], "sources": verifications[c["id"]].get("contradicting_sources", [])}
+        for c in claims
+        if verifications.get(c["id"], {}).get("status") == "contradicted"
+    ][:8]
+    snippet_share = (
+        round(sum(1 for s in sources.values() if s["fetch_status"] == "snippet") / len(sources), 2) if sources else None
+    )
+    return {
+        "questions": per_q,
+        "uncovered_questions": [q["question"] for q in per_q if q["coverage"] in ("none", "weak")],
+        "single_source_claims": single_source,
+        "contested_claims": contested,
+        "snippet_only_share": snippet_share,
+    }
+
+
+def claims_snapshot(state: ResearchState) -> list[dict]:
+    """Compact copy of every claim and its status, stored with the report so versions can be compared."""
+    verifications = state.get("verifications") or {}
+    return [
+        {
+            "key": c["id"],
+            "claim": c["claim"][:500],
+            "type": c.get("claim_type"),
+            "source": c["source_id"],
+            "status": verifications.get(c["id"], {}).get("status", "unverified"),
+        }
+        for c in state.get("claims") or []
+    ]
+
+
 def assemble_final_report(state: ResearchState, draft: dict, stats: dict) -> dict:
     sources = {s["id"]: s for s in state.get("sources") or []}
     valid = set(sources)
@@ -132,6 +206,9 @@ def assemble_final_report(state: ResearchState, draft: dict, stats: dict) -> dic
         "comparison_table": analysis.get("comparison_table"),
         "contradictions": contradictions,
         "research_gaps": analysis.get("research_gaps", []),
+        "gap_analysis": gap_intelligence(state),
+        "perspectives": state.get("perspectives"),
+        "claims_snapshot": claims_snapshot(state),
         "follow_up_questions": analysis.get("follow_up_questions", []),
         "limitations": clean["limitations"],
         "automatic_limitations": auto_limits,
@@ -181,6 +258,11 @@ def report_to_markdown(report: dict) -> str:
         )
 
     md = [f"# {report['title']}", "", f"*Topic:* {report['topic']}  ", f"*Depth:* {report['depth']}  ", f"*Generated:* {report['generated_at'][:19]} UTC", ""]
+    changes = report.get("changes")
+    if changes:
+        md += [f"## What Changed Since Version {changes.get('previous_version')}"]
+        md += [f"- Follow-up question: {q}" for q in changes.get("follow_up_questions", [])]
+        md += [f"- {line}" for line in changes.get("lines", [])] + [""]
     md += ["## Executive Summary", link(report["executive_summary"]), "", "## Introduction", link(report["introduction"]), ""]
     md += ["## Methodology", report["methodology"], ""]
     if report.get("research_questions"):
@@ -202,8 +284,26 @@ def report_to_markdown(report: dict) -> str:
             md += [f"**{c['topic']}** {refs}", "", c["description"], ""]
             if c.get("possible_explanation"):
                 md += [f"*Possible explanation:* {c['possible_explanation']}", ""]
+    persp = report.get("perspectives")
+    if persp:
+        md.append("## Multi-Perspective Analysis")
+        for name in ("technical", "business", "ethical", "critical"):
+            view = persp.get(name) or {}
+            if not view.get("summary") and not view.get("key_points"):
+                continue
+            md += [f"### {name.title()} perspective (evidence: {view.get('confidence', 'low')})", link(view.get("summary", ""))]
+            md += [f"- {link(k)}" for k in view.get("key_points", [])] + [""]
+        if persp.get("agreements"):
+            md += ["**Where perspectives agree**"] + [f"- {link(a)}" for a in persp["agreements"]] + [""]
+        if persp.get("disagreements"):
+            md += ["**Tensions and trade-offs**"] + [f"- {link(d)}" for d in persp["disagreements"]] + [""]
     if report.get("research_gaps"):
         md += ["## Research Gaps"] + [f"- {g}" for g in report["research_gaps"]] + [""]
+    gaps = report.get("gap_analysis") or {}
+    if gaps.get("questions"):
+        md += ["### Evidence coverage by research question", "| Question | Claims | Supported | Contradicted | Coverage |", "|---|---|---|---|---|"]
+        md += [f"| {q['question']} | {q['claims']} | {q['supported']} | {q['contradicted']} | {q['coverage']} |" for q in gaps["questions"]]
+        md.append("")
     md += ["## Limitations", link(report.get("limitations", ""))] + [f"- {x}" for x in report.get("automatic_limitations", [])] + [""]
     md += ["## Conclusion", link(report["conclusion"]), ""]
     if report.get("follow_up_questions"):

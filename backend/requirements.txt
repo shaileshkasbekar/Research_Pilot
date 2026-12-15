@@ -7,6 +7,7 @@ email-validator>=2.1
 
 # --- Database ---
 sqlalchemy>=2.0.30
+alembic>=1.14       # schema migrations (run automatically at startup)
 PyMySQL>=1.1          # MySQL driver (pure Python)
 cryptography>=42      # required by PyMySQL for MySQL 8 password authentication
 psycopg[binary]>=3.2  # optional: PostgreSQL driver
@@ -29,6 +30,7 @@ chromadb>=0.5.20
 
 # --- Export ---
 reportlab>=4.2
+python-docx>=1.1    # Word export
 
 # --- Background tasks ---
 celery[redis]>=5.4

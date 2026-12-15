@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     app_name: str = "ResearchPilot"
     environment: str = "development"  # development | production | test
     log_level: str = "INFO"
+    log_format: str = "text"  # text | json (structured logs for log collectors)
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # --- Database ---
@@ -59,6 +60,21 @@ class Settings(BaseSettings):
 
     # --- Usage limits ---
     max_research_per_day: int = 20
+    max_follow_ups_per_project: int = 3
+
+    # --- Rate limiting (requests per minute per client IP; 0 disables) ---
+    auth_rate_limit_per_minute: int = 10
+    research_rate_limit_per_minute: int = 6
+    trust_proxy_headers: bool = False  # true behind nginx (docker-compose sets it)
+
+    # --- Live updates (Server-Sent Events) ---
+    stream_token_ttl_seconds: int = 120
+    stream_poll_interval_seconds: float = 1.0
+
+    # --- Evaluation results (written by `python -m eval.run_eval`) ---
+    eval_results_dir: str = "./eval/results"
+    # Celery backend: runs with no new log for this long are considered stuck at startup.
+    stale_run_minutes: int = 45
 
     @property
     def cors_origin_list(self) -> list[str]:

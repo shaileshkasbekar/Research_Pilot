@@ -6,7 +6,10 @@ import {
   ExternalLink,
   FileDown,
   FileText,
+  FileType2,
+  GitCompareArrows,
   HelpCircle,
+  History,
   Lightbulb,
   Loader2,
   Microscope,
@@ -21,6 +24,7 @@ import { DomainAvatar } from "../components/SourceList";
 import Spinner from "../components/Spinner";
 import { getErrorMessage } from "../services/api";
 import { researchService } from "../services/researchService";
+import { GapPanel, PerspectivesPanel } from "./project/WorkspacePage";
 
 function Section({ id, title, icon: Icon, children }) {
   return (
@@ -116,10 +120,12 @@ export default function ReportPage() {
             ["summary", "Executive summary"],
             ["introduction", "Introduction"],
             ["methodology", "Methodology"],
+            content.changes && ["changes", "What changed"],
             ["findings", "Findings"],
             content.comparison_table?.rows?.length && ["comparison", "Comparison"],
             content.contradictions?.length && ["contradictions", "Contradictions"],
-            content.research_gaps?.length && ["gaps", "Research gaps"],
+            content.perspectives && ["perspectives", "Perspectives"],
+            (content.research_gaps?.length || content.gap_analysis) && ["gaps", "Research gaps"],
             ["limitations", "Limitations"],
             ["conclusion", "Conclusion"],
             ["references", "References"],
@@ -143,7 +149,7 @@ export default function ReportPage() {
 
   if (!report) {
     return (
-      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+      <div className="py-10">
         {error ? <ErrorAlert message={error} onRetry={load} /> : <Spinner label="Loading report…" />}
       </div>
     );
@@ -154,19 +160,20 @@ export default function ReportPage() {
   return (
     <div className="pb-24">
       {/* Cover */}
-      <header className="theme-fixed relative isolate overflow-hidden bg-slate-950 text-white">
+      <header className="theme-fixed relative isolate overflow-hidden rounded-3xl bg-slate-950 text-white">
         <div aria-hidden className="absolute inset-0 -z-10">
           <div className="absolute -top-24 left-1/4 h-80 w-80 rounded-full bg-indigo-600/40 blur-3xl" />
           <div className="absolute right-1/4 -bottom-32 h-80 w-80 rounded-full bg-fuchsia-600/30 blur-3xl" />
           <div className="bg-dots absolute inset-0 opacity-30" />
         </div>
-        <div className="mx-auto max-w-6xl px-4 pt-8 pb-28 sm:px-6">
+        <div className="px-6 pt-8 pb-28 sm:px-10">
           <Link to={`/research/${id}`} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 hover:text-white">
-            <ArrowLeft className="h-4 w-4" /> Back to workspace
+            <ArrowLeft className="h-4 w-4" /> Back to research workspace
           </Link>
           <div className="mt-8 max-w-4xl animate-fade-up">
             <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-semibold text-indigo-200">
               <FileText className="h-3.5 w-3.5" /> Research report{versions.length > 1 ? ` · v${report.version}` : ""}
+              {report.origin === "follow_up" ? " · follow-up" : ""}
             </span>
             <h1 className="mt-5 text-3xl leading-tight font-extrabold text-white sm:text-4xl lg:text-5xl">{content.title}</h1>
             <p className="mt-4 text-lg text-slate-300">{content.topic}</p>
@@ -188,10 +195,26 @@ export default function ReportPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {versions.length > 1 && (
-              <select className="input w-auto" value={report.version} onChange={(e) => setVersion(Number(e.target.value))}>
-                {versions.map((v) => <option key={v.id} value={v.version}>Version {v.version}</option>)}
-              </select>
+              <>
+                <select className="input w-auto" value={report.version} onChange={(e) => setVersion(Number(e.target.value))} aria-label="Report version">
+                  {versions.map((v) => (
+                    <option key={v.id} value={v.version}>Version {v.version}{v.origin === "follow_up" ? " (follow-up)" : ""}</option>
+                  ))}
+                </select>
+                {report.version > 1 && (
+                  <Link
+                    to={`/compare?base=${id}&bv=${report.version - 1}&target=${id}&tv=${report.version}`}
+                    className="btn-secondary"
+                    title="Compare with the previous version"
+                  >
+                    <GitCompareArrows className="h-4 w-4" /> Compare
+                  </Link>
+                )}
+              </>
             )}
+            <button className="btn-secondary" onClick={() => download("docx")} disabled={!!downloading}>
+              {downloading === "docx" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileType2 className="h-4 w-4" />} Word
+            </button>
             <button className="btn-secondary" onClick={() => download("markdown")} disabled={!!downloading}>
               {downloading === "markdown" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />} Markdown
             </button>
@@ -251,6 +274,29 @@ export default function ReportPage() {
                 </div>
               )}
             </Section>
+
+            {content.changes && (
+              <Section id="changes" title={`What changed since version ${content.changes.previous_version}`} icon={History}>
+                <div className="card space-y-3 p-6">
+                  {content.changes.follow_up_questions?.length > 0 && (
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">Follow-up questions investigated</p>
+                      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-slate-600">
+                        {content.changes.follow_up_questions.map((q) => <li key={q}>{q}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  <ul className="space-y-1.5 text-sm text-slate-700">
+                    {content.changes.lines.map((l) => <li key={l} className="flex gap-2"><span className="text-indigo-500">→</span>{l}</li>)}
+                  </ul>
+                  {report.version > 1 && (
+                    <Link to={`/compare?base=${id}&bv=${content.changes.previous_version}&target=${id}&tv=${report.version}`} className="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 hover:underline">
+                      <GitCompareArrows className="h-4 w-4" /> See the full comparison
+                    </Link>
+                  )}
+                </div>
+              </Section>
+            )}
 
             <Section id="findings" title="Main findings">
               <div className="space-y-8">
@@ -324,14 +370,26 @@ export default function ReportPage() {
               </Section>
             )}
 
-            {content.research_gaps?.length > 0 && (
-              <Section id="gaps" title="Research gaps" icon={Telescope}>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {content.research_gaps.map((g) => (
-                    <div key={g} className="rounded-2xl border border-dashed border-slate-300 bg-surface p-4 text-sm leading-relaxed text-slate-600">{g}</div>
-                  ))}
-                </div>
-              </Section>
+            {content.perspectives && (
+              <section id="perspectives" className="scroll-mt-24">
+                <PerspectivesPanel perspectives={content.perspectives} sources={sources} />
+              </section>
+            )}
+
+            {content.gap_analysis ? (
+              <section id="gaps" className="scroll-mt-24">
+                <GapPanel gaps={content.gap_analysis} llmGaps={content.research_gaps || []} />
+              </section>
+            ) : (
+              content.research_gaps?.length > 0 && (
+                <Section id="gaps" title="Research gaps" icon={Telescope}>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {content.research_gaps.map((g) => (
+                      <div key={g} className="rounded-2xl border border-dashed border-slate-300 bg-surface p-4 text-sm leading-relaxed text-slate-600">{g}</div>
+                    ))}
+                  </div>
+                </Section>
+              )
             )}
 
             <Section id="limitations" title="Limitations">

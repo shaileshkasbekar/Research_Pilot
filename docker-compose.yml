@@ -36,6 +36,8 @@ services:
       CHROMA_PATH: /app/data/chroma
       ENVIRONMENT: production
       CORS_ORIGINS: http://localhost:8080
+      TRUST_PROXY_HEADERS: "true"  # nginx sets X-Real-IP; used by the rate limiter
+      LOG_FORMAT: json
     volumes:
       - chroma:/app/data
     depends_on:

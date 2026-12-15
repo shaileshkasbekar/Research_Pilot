@@ -68,6 +68,7 @@ def extract_node(state: ResearchState, deps: GraphDeps) -> dict:
     claims, logs, dropped = [], [], 0
 
     for source in todo:
+        deps.check_cancelled(state)
         try:
             chunks = deps.vector_store.add_source(state["project_id"], source)
         except Exception as exc:  # noqa: BLE001
