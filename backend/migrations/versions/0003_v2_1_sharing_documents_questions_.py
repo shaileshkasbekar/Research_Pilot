@@ -82,14 +82,8 @@ def downgrade() -> None:
         batch_op.drop_column('share_token')
         batch_op.drop_column('include_academic')
 
-    with op.batch_alter_table('report_questions', schema=None) as batch_op:
-        batch_op.drop_index('ix_report_questions_project_id_id')
-        batch_op.drop_index(batch_op.f('ix_report_questions_project_id'))
-
+    # its indexes are removed together with the table (MySQL refuses to drop an index a foreign key needs)
     op.drop_table('report_questions')
-    with op.batch_alter_table('documents', schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f('ix_documents_project_id'))
-        batch_op.drop_index(batch_op.f('ix_documents_owner_id'))
-
+    # its indexes are removed together with the table (MySQL refuses to drop an index a foreign key needs)
     op.drop_table('documents')
     # ### end Alembic commands ###
