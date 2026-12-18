@@ -14,8 +14,8 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.database.session import init_db
 from app.logging_config import setup_logging
-from app.routes import auth, health, reports, research, stats, stream
-from app.services import task_runner
+from app.routes import auth, documents, health, public, reports, research, stats, stream
+from app.services import scheduler, task_runner
 
 settings = get_settings()
 setup_logging(settings.log_level, settings.log_format)
@@ -28,12 +28,14 @@ async def lifespan(_: FastAPI):
         raise RuntimeError("Set a strong JWT_SECRET before running in production")
     init_db()
     task_runner.recover_interrupted_runs()
+    scheduler.start()
     logger.info("ResearchPilot API started (db=%s, tasks=%s)", settings.database_url.split(":")[0], settings.task_backend)
     yield
+    scheduler.stop()
     task_runner.shutdown()
 
 
-app = FastAPI(title="ResearchPilot API", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="ResearchPilot API", version="2.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -61,6 +63,14 @@ async def unhandled_error_handler(_: Request, exc: Exception) -> JSONResponse:
 
 
 for router in (
-    health.router, auth.router, research.router, stream.router, reports.router, reports.compare_router, stats.router
+    health.router,
+    auth.router,
+    research.router,
+    stream.router,
+    reports.router,
+    reports.compare_router,
+    stats.router,
+    documents.router,
+    public.router,
 ):
     app.include_router(router)

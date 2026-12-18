@@ -6,6 +6,7 @@ import ErrorAlert from "../components/ErrorAlert";
 import { EmptyState, PageHeader, StatTile } from "../components/ui";
 import { getErrorMessage } from "../services/api";
 import { researchService } from "../services/researchService";
+import { linkProps } from "../utils/sources";
 
 function SidePicker({ label, projects, value, onChange }) {
   const [versions, setVersions] = useState([]);
@@ -30,7 +31,7 @@ function SidePicker({ label, projects, value, onChange }) {
         <option value="">Latest version</option>
         {versions.map((v) => (
           <option key={v.id} value={v.version}>
-            Version {v.version}{v.origin === "follow_up" ? " (follow-up)" : ""} · {new Date(v.created_at).toLocaleDateString()}
+            Version {v.version}{v.origin === "follow_up" ? " (follow-up)" : v.origin === "refresh" ? " (refresh)" : ""} · {new Date(v.created_at).toLocaleDateString()}
           </option>
         ))}
       </select>
@@ -196,7 +197,7 @@ export default function ComparePage() {
               items={diff.sources.added}
               render={(s) => (
                 <li key={s.url}>
-                  <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-indigo-600 hover:underline">{s.title}</a>
+                  <a {...linkProps(s.url)} className="text-slate-700 hover:text-indigo-600 hover:underline">{s.title}</a>
                   <span className="ml-2 text-xs text-slate-400">{s.domain}</span>
                 </li>
               )}

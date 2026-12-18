@@ -1,5 +1,6 @@
 import { CalendarDays, ExternalLink, Globe } from "lucide-react";
 import { CredibilityBadge } from "./Badges";
+import { linkProps } from "../utils/sources";
 
 const PALETTE = ["from-indigo-500 to-violet-600", "from-sky-500 to-blue-600", "from-emerald-500 to-teal-600", "from-amber-500 to-orange-600", "from-fuchsia-500 to-pink-600", "from-rose-500 to-red-600"];
 
@@ -25,7 +26,7 @@ export default function SourceList({ sources }) {
     <ul className="grid gap-4 lg:grid-cols-2">
       {sources.map((s, i) => (
         <li key={s.id} className="animate-fade-up" style={{ animationDelay: `${Math.min(i, 10) * 30}ms` }}>
-          <a href={s.url} target="_blank" rel="noopener noreferrer" className="card card-hover group flex h-full gap-4 p-5">
+          <a {...linkProps(s.url)} className="card card-hover group flex h-full gap-4 p-5">
             <DomainAvatar domain={s.domain} />
             <div className="min-w-0 flex-1">
               <div className="flex items-start justify-between gap-2">
@@ -33,7 +34,7 @@ export default function SourceList({ sources }) {
                   <span className="mr-1.5 font-mono text-xs text-indigo-500">[{s.citation_number}]</span>
                   {s.title}
                 </p>
-                <ExternalLink className="h-4 w-4 shrink-0 text-slate-300 group-hover:text-indigo-500" />
+                {s.source_type !== "uploaded" && <ExternalLink className="h-4 w-4 shrink-0 text-slate-300 group-hover:text-indigo-500" />}
               </div>
               <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                 <span>{s.domain}</span>
@@ -42,6 +43,9 @@ export default function SourceList({ sources }) {
               {s.snippet && <p className="mt-2 line-clamp-2 text-sm text-slate-600">{s.snippet}</p>}
               <div className="mt-3 flex flex-wrap gap-2">
                 <CredibilityBadge label={s.credibility_label} reason={s.credibility_reason} />
+                {s.source_type === "uploaded" && (
+                  <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-700 ring-1 ring-violet-200 ring-inset">Your document</span>
+                )}
                 {s.fetch_status === "snippet" && (
                   <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200 ring-inset">Snippet only</span>
                 )}

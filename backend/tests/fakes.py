@@ -13,6 +13,8 @@ from app.agents.reporter import ReportDraft
 from app.agents.researcher import RefinedQueries
 from app.agents.verifier import VerificationBatch
 from app.rag.vector_store import Passage, chunk_text
+from app.services.report_qa import QAAnswer
+from app.tools.academic import Paper
 from app.tools.fetcher import FetchError, FetchedPage
 from app.tools.search import SearchResult
 
@@ -26,7 +28,12 @@ class FakeLLM:
         self.report_calls = 0
 
     def structured(self, system, user, schema, fast=False, max_tokens=0):
+        from app.llm.client import check_run_cancelled, record_usage
+
+        check_run_cancelled()
         self.calls.append(schema.__name__)
+        # Same accounting path as the real client, so tests cover per-run token usage.
+        record_usage("fake-fast" if fast else "fake-main", {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120})
         if schema is ResearchPlan:
             return ResearchPlan(
                 objective="Understand the growth of solar energy",
@@ -102,7 +109,27 @@ class FakeLLM:
                 limitations="Limited to public web sources.",
                 conclusion="Solar is expanding quickly [2].",
             )
+        if schema is QAAnswer:
+            numbers = re.findall(r'<source_document id="(\d+)"', user)
+            first = numbers[0] if numbers else "1"
+            # [99] does not exist in the project: it must be stripped from the stored answer.
+            return QAAnswer(answer=f"Solar capacity grew 20 percent in 2023 [{first}] [99].", citations=[int(first), 99], confidence="high")
         raise AssertionError(f"Unexpected schema {schema.__name__}")
+
+
+class FakeAcademic:
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    def search(self, query: str, max_results: int | None = None):
+        self.queries.append(query)
+        slug = re.sub(r"\W+", "-", query.lower())
+        abstract = (
+            f"We study {query} using a multi-country panel. {SHARED_FACT} Our results show that falling module "
+            "prices and supportive policy explain most of the variation in deployment across regions."
+        )
+        return [Paper(title=f"A study of {query}", url=f"https://arxiv.org/abs/{slug}", abstract=abstract,
+                      provider="arxiv", year="2024", venue="arXiv preprint", authors=["A. Researcher", "B. Scholar"])]
 
 
 class FakeSearch:

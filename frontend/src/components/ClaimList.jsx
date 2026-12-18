@@ -1,6 +1,7 @@
 import { FileSearch, Quote } from "lucide-react";
 import { useMemo, useState } from "react";
 import { VERIFICATION, VerificationBadge } from "./Badges";
+import { linkProps } from "../utils/sources";
 
 const FILTERS = ["all", "supported", "partially_supported", "contradicted", "unverified"];
 const ACCENT = {
@@ -34,7 +35,7 @@ export default function ClaimList({ claims, sources }) {
 
   const link = (n) =>
     byNumber[n] ? (
-      <a key={n} href={byNumber[n].url} target="_blank" rel="noopener noreferrer" title={byNumber[n].title} className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100">
+      <a key={n} {...linkProps(byNumber[n].url)} title={byNumber[n].title} className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100">
         {n}
       </a>
     ) : (

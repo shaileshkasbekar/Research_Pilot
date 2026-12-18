@@ -3,6 +3,7 @@
  * inline citations like [3] or [2, 5] as chips that link to the source and
  * show a preview card on hover.
  */
+import { linkProps } from "../utils/sources";
 const CITATION = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
 
 export function CitationChip({ n, source }) {
@@ -10,9 +11,7 @@ export function CitationChip({ n, source }) {
   return (
     <span className="group/cite relative inline-block">
       <a
-        href={source.url}
-        target="_blank"
-        rel="noopener noreferrer"
+        {...linkProps(source.url)}
         className="mx-px inline-grid h-[18px] min-w-[18px] place-items-center rounded-md bg-indigo-50 px-1 align-[2px] font-mono text-[10.5px] font-bold text-indigo-700 ring-1 ring-indigo-200/70 transition hover:bg-indigo-600 hover:text-white"
       >
         {n}

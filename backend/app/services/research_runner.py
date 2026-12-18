@@ -35,6 +35,8 @@ from app.database.session import SessionLocal
 from app.graph.deps import RunCancelled
 from app.graph.depth import get_depth
 from app.graph.state import merge_update
+from app.llm.client import add_usage, usage_scope
+from app.services.cancellation import is_cancelled
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +145,7 @@ class ProjectPersister:
             self.db.scalar(select(func.max(Report.version)).where(Report.project_id == self.project.id)) or 0
         ) + 1
         changes = None
-        if self.origin == "follow_up":
+        if self.origin in ("follow_up", "refresh"):
             previous = self.db.scalars(
                 select(Report).where(Report.project_id == self.project.id).order_by(Report.version.desc()).limit(1)
             ).first()
@@ -156,6 +158,7 @@ class ProjectPersister:
                     "changes": {
                         "previous_version": previous.version,
                         "follow_up_questions": follow.get("questions", []),
+                        "kind": follow.get("kind", "follow_up"),
                         "summary": changes["summary"],
                         "lines": change_summary_text(changes),
                     },
@@ -229,6 +232,12 @@ def _follow_up_state(project: ResearchProject) -> dict:
     new_positions = set(project.follow_up.get("question_positions") or [])
     new_questions = [q for q in questions if q["index"] in new_positions]
     old_queries = [qq for q in questions if q["index"] not in new_positions for qq in q["search_queries"]]
+    previous_done = list((project.follow_up or {}).get("previous_queries") or [])
+    if project.follow_up.get("kind") == "refresh":
+        # Search the existing questions again with dated queries to find sources published since.
+        pending = list(project.follow_up.get("refresh_queries") or [])
+    else:
+        pending = unique_queries(new_questions)
     cfg = get_depth(project.depth)
     extra = max(4, cfg.max_sources // 2)
     return {
@@ -241,8 +250,9 @@ def _follow_up_state(project: ResearchProject) -> dict:
         "source_budget": len(sources) + extra,
         "plan": project.plan or {},
         "questions": questions,
-        "pending_queries": unique_queries(new_questions),
-        "search_queries_done": old_queries,
+        "pending_queries": pending,
+        "search_queries_done": old_queries + previous_done,
+        "include_academic": project.include_academic,
         "iteration": 0,
         "verify_rounds": 0,
         "report_attempts": 0,
@@ -264,10 +274,15 @@ def _initial_state(project: ResearchProject) -> dict:
         "depth": project.depth,
         "require_approval": project.require_plan_approval,
         "plan_approved": resume,
+        "include_academic": project.include_academic,
         "iteration": 0,
         "verify_rounds": 0,
         "report_attempts": 0,
     }
+    if project.documents:
+        # Uploaded documents become sources in the first search round, on top of the web budget.
+        state["documents"] = [{"id": d.id, "filename": d.filename, "text": d.text, "pages": d.pages} for d in project.documents]
+        state["source_budget"] = get_depth(project.depth).max_sources + len(project.documents)
     if resume:
         questions = [
             {"index": q.position, "question": q.question, "search_queries": list(q.search_queries or [])}
@@ -299,6 +314,19 @@ def _metrics(final: dict, seconds: float) -> dict:
     }
 
 
+def _store_usage(project: ResearchProject, prior: dict | None, usage: dict, follow_up_completed: bool = False) -> None:
+    """Save this run's token usage on the project, added to what earlier runs already used."""
+    if not usage.get("calls"):
+        return
+    metrics = dict(project.metrics or {})
+    metrics["llm_usage"] = add_usage(prior, usage)
+    if follow_up_completed and metrics.get("follow_up_rounds"):
+        rounds = [dict(r) for r in metrics["follow_up_rounds"]]
+        rounds[-1]["llm_usage"] = add_usage(None, usage)
+        metrics["follow_up_rounds"] = rounds
+    project.metrics = metrics
+
+
 def _log(db: Session, project_id: int, message: str, level: str = "info") -> None:
     db.add(AgentLog(project_id=project_id, agent="system", level=level, message=message))
 
@@ -307,15 +335,21 @@ def _finish_follow_up(project: ResearchProject, status: str, final: dict | None 
     follow = dict(project.follow_up or {})
     follow["status"] = status
     follow["finished_at"] = datetime.now(timezone.utc).isoformat()
+    if final is not None:
+        # Remember every query used so later rounds never repeat a search.
+        follow["previous_queries"] = list(dict.fromkeys(final.get("search_queries_done") or []))[-200:]
     project.follow_up = follow
     if status == "completed" and final is not None:
         project.follow_up_round = (project.follow_up_round or 0) + 1
+        if follow.get("kind") == "refresh":
+            project.refresh_count = (project.refresh_count or 0) + 1
         previous = dict(project.metrics or {})
         metrics = _metrics(final, seconds)
         metrics["duration_seconds"] = previous.get("duration_seconds", metrics["duration_seconds"])
         metrics["follow_up_rounds"] = list(previous.get("follow_up_rounds") or []) + [
             {
                 "round": project.follow_up_round,
+                "kind": follow.get("kind", "follow_up"),
                 "duration_seconds": round(seconds, 1),
                 "sources_added": len(final.get("sources") or []) - follow.get("sources_before", 0),
                 "claims_added": len(final.get("claims") or []) - follow.get("claims_before", 0),
@@ -331,6 +365,9 @@ def run_research(project_id: int) -> None:
     db = SessionLocal()
     started = time.perf_counter()
     follow_up = False
+    prior_usage: dict | None = None
+    scope = usage_scope(cancel_check=lambda: is_cancelled(project_id))
+    usage = scope.__enter__()
     try:
         project = db.get(ResearchProject, project_id)
         if project is None or project.status != "queued":
@@ -342,6 +379,7 @@ def run_research(project_id: int) -> None:
             logger.info("Project %s is not queued; skipping", project_id)
             return
         follow_up = is_follow_up_run(project)
+        prior_usage = (project.metrics or {}).get("llm_usage")
         state = _initial_state(project)
         project.status = "running" if state["plan_approved"] else "planning"
         project.started_at = project.started_at or datetime.now(timezone.utc)
@@ -357,7 +395,10 @@ def run_research(project_id: int) -> None:
         logger.info("run started", extra={"project_id": project_id, "follow_up": follow_up})
 
         graph = get_graph()
-        persister = ProjectPersister(db, project, origin="follow_up" if follow_up else "initial")
+        origin = "initial"
+        if follow_up:
+            origin = "refresh" if (project.follow_up or {}).get("kind") == "refresh" else "follow_up"
+        persister = ProjectPersister(db, project, origin=origin)
         final = dict(state)
         for chunk in graph.stream(state, {"recursion_limit": 80}, stream_mode="updates"):
             for node, update in chunk.items():
@@ -386,6 +427,7 @@ def run_research(project_id: int) -> None:
         else:
             project.status = "failed"
             project.error_message = "The workflow ended without producing a report."
+        _store_usage(project, prior_usage, usage, follow_up_completed=follow_up and project.status == "completed")
         db.commit()
         logger.info("run finished", extra={"project_id": project_id, "status": project.status,
                                            "seconds": round(time.perf_counter() - started, 1)})
@@ -396,6 +438,8 @@ def run_research(project_id: int) -> None:
             # The earlier report is still valid: the project returns to "completed".
             project.status = "completed"
             _finish_follow_up(project, "cancelled")
+        if project is not None:
+            _store_usage(project, prior_usage, usage)
         _log(db, project_id, "Research cancelled by user", "warning")
         db.commit()
     except Exception as exc:  # noqa: BLE001 - any failure must be recorded on the project
@@ -410,7 +454,9 @@ def run_research(project_id: int) -> None:
             else:
                 project.status = "failed"
                 project.error_message = str(exc)[:2000]
+            _store_usage(project, prior_usage, usage)
             _log(db, project_id, f"Research failed: {str(exc)[:500]}", "error")
             db.commit()
     finally:
+        scope.__exit__(None, None, None)
         db.close()

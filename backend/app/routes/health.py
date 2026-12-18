@@ -30,7 +30,7 @@ def health() -> dict:
     return {
         "status": "ok" if db_ok else "degraded",
         "app": s.app_name,
-        "version": "2.0.0",
+        "version": "2.1.0",
         "uptime_seconds": round(time.time() - STARTED),
         "database": "ok" if db_ok else "unavailable",
         "database_backend": s.database_url.split(":")[0].split("+")[0],

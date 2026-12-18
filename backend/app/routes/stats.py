@@ -157,8 +157,10 @@ def usage(user: User = Depends(get_current_user), db: Session = Depends(get_db))
     rows = db.execute(
         select(ResearchProject.created_at, ResearchProject.status).where(owner, ResearchProject.created_at >= now - timedelta(days=30))
     ).all()
-    metrics = db.scalars(select(ResearchProject.metrics).where(owner, ResearchProject.metrics.is_not(None))).all()
-    searches = sum((m or {}).get("search_queries", 0) for m in metrics)
+    project_rows = db.execute(
+        select(ResearchProject.created_at, ResearchProject.metrics).where(owner, ResearchProject.metrics.is_not(None))
+    ).all()
+    searches = sum((m or {}).get("search_queries", 0) for _, m in project_rows)
     follow_ups = db.scalar(select(func.coalesce(func.sum(ResearchProject.follow_up_round), 0)).where(owner)) or 0
     return {
         "daily_limit": s.max_research_per_day,
@@ -169,7 +171,45 @@ def usage(user: User = Depends(get_current_user), db: Session = Depends(get_db))
         "web_searches_total": searches,
         "rate_limits_per_minute": {"auth": s.auth_rate_limit_per_minute, "research": s.research_rate_limit_per_minute},
         "daily": _daily(rows, 30),
-        "token_usage_tracked": False,  # LLM token counts are not recorded per run (see known limitations)
+        "token_usage_tracked": True,
+        "tokens": _token_summary(project_rows, 30),
+    }
+
+
+def _token_summary(project_rows, days: int) -> dict:
+    """Language-model token usage recorded on each run (metrics.llm_usage). Older runs have none."""
+    today = datetime.now(timezone.utc).date()
+    series = {(today - timedelta(days=i)).isoformat(): 0 for i in range(days)}
+    total = recent = input_tokens = output_tokens = calls = runs = 0
+    by_model: dict[str, dict] = {}
+    for created, metrics in project_rows:
+        u = (metrics or {}).get("llm_usage")
+        if not u:
+            continue
+        runs += 1
+        t = int(u.get("total_tokens") or 0)
+        total += t
+        input_tokens += int(u.get("input_tokens") or 0)
+        output_tokens += int(u.get("output_tokens") or 0)
+        calls += int(u.get("calls") or 0)
+        key = _day(created)
+        if key in series:
+            series[key] += t
+            recent += t
+        for model, v in (u.get("by_model") or {}).items():
+            m = by_model.setdefault(model, {"model": model, "calls": 0, "total_tokens": 0})
+            m["calls"] += int(v.get("calls") or 0)
+            m["total_tokens"] += int(v.get("total_tokens") or 0)
+    return {
+        "runs_with_usage": runs,
+        "total_tokens": total,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "llm_calls": calls,
+        "last_30_days": recent,
+        "average_per_run": round(total / runs) if runs else None,
+        "by_model": sorted(by_model.values(), key=lambda m: -m["total_tokens"]),
+        "daily": [{"date": k, "tokens": v} for k, v in sorted(series.items())],
     }
 
 

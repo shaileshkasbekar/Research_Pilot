@@ -19,6 +19,8 @@ class ResearchState(TypedDict, total=False):
     plan_approved: bool
     follow_up: bool  # True when extending a completed project with new questions
     source_budget: int  # overrides the depth's max_sources (used by follow-up rounds)
+    include_academic: bool  # also search arXiv / PubMed / Semantic Scholar
+    documents: list[dict]  # uploaded documents [{"id", "filename", "text", "pages"}], added as sources
 
     # --- planning ---
     plan: dict

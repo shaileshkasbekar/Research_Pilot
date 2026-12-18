@@ -64,7 +64,21 @@ class UserOut(ORMModel):
     id: int
     email: str
     full_name: str
+    email_verified: bool = False
     created_at: UTCDateTime
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=2000)
+    new_password: str = Field(min_length=8, max_length=72)
+
+
+class TokenRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=2000)
 
 
 class TokenResponse(BaseModel):
@@ -78,6 +92,8 @@ class ResearchCreate(BaseModel):
     topic: str = Field(min_length=10, max_length=1000)
     depth: Literal["quick", "detailed", "deep"] = "quick"
     require_plan_approval: bool = False
+    include_academic: bool = False  # also search arXiv, PubMed and Semantic Scholar
+    document_ids: list[int] = Field(default_factory=list, max_length=10)  # uploaded documents to use as sources
 
     @field_validator("topic")
     @classmethod
@@ -193,6 +209,11 @@ class ProjectSummary(ORMModel):
     metrics: dict | None
     follow_up_round: int = 0
     report_available: bool = False
+    include_academic: bool = False
+    shared: bool = False
+    refresh_interval_days: int | None = None
+    next_refresh_at: UTCDateTime | None = None
+    refresh_count: int = 0
 
 
 class ProjectDetail(ProjectSummary):
@@ -200,6 +221,8 @@ class ProjectDetail(ProjectSummary):
     analysis: dict | None
     perspectives: dict | None = None
     follow_up: dict | None = None
+    share_token: str | None = None
+    documents: list["DocumentOut"] = []
     questions: list[QuestionOut]
     sources: list[SourceOut]
     claims: list[ClaimOut]
@@ -233,6 +256,61 @@ class ProjectPage(BaseModel):
     page_size: int
 
 
+# ---------- v2.1: documents, sharing, questions, schedule ----------
+class DocumentOut(ORMModel):
+    id: int
+    filename: str
+    content_type: str
+    size_bytes: int
+    pages: int | None
+    chars: int = 0
+    project_id: int | None
+    created_at: UTCDateTime
+
+
+class ShareOut(BaseModel):
+    token: str
+    path: str  # website path, e.g. /shared/<token>
+    url: str  # full link built from APP_BASE_URL
+    shared_at: UTCDateTime
+
+
+class PublicReportOut(BaseModel):
+    topic: str
+    depth: str
+    title: str
+    version: int
+    content: dict
+    citation_stats: dict | None
+    created_at: UTCDateTime
+    shared_at: UTCDateTime | None
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=5, max_length=500)
+
+    @field_validator("question")
+    @classmethod
+    def clean_question(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 5:
+            raise ValueError("Please ask a question of at least 5 characters")
+        return v
+
+
+class ReportQuestionOut(ORMModel):
+    id: int
+    report_version: int | None
+    question: str
+    answer: dict
+    created_at: UTCDateTime
+
+
+class ScheduleRequest(BaseModel):
+    # null turns the schedule off
+    interval_days: int | None = Field(default=None, ge=1, le=90)
+
+
 class StreamTokenOut(BaseModel):
     token: str
     expires_in: int
@@ -250,3 +328,7 @@ class ProgressOut(BaseModel):
     error_message: str | None
     follow_up: dict | None
     last_log_id: int
+
+
+# ProjectDetail refers to DocumentOut, which is defined after it.
+ProjectDetail.model_rebuild()

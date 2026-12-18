@@ -7,6 +7,7 @@ import { EmptyState } from "../../components/ui";
 import { getErrorMessage } from "../../services/api";
 import { researchService } from "../../services/researchService";
 import { useProject } from "./ProjectLayout";
+import { linkProps } from "../../utils/sources";
 
 const CLAIM_COLOR = { supported: "#10b981", partially_supported: "#84cc16", contradicted: "#f43f5e", unverified: "#94a3b8" };
 const SOURCE_COLOR = { high: "#1b64be", medium: "#338ced", low: "#84b9f3" };
@@ -156,7 +157,7 @@ function Details({ node, onClose, neighbors }) {
             <CredibilityBadge label={node.credibility} />
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-600">{node.source_type}</span>
           </div>
-          <a href={node.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline">
+          <a {...linkProps(node.url)} className="inline-flex items-center gap-1 text-indigo-600 hover:underline">
             [{node.number}] {node.domain} <ExternalLink className="h-3.5 w-3.5" />
           </a>
         </>

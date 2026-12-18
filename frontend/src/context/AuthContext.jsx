@@ -23,11 +23,18 @@ export function AuthProvider({ children }) {
     return data.user;
   }, []);
 
+  /** Reload the signed-in user (e.g. after verifying the email address). */
+  const refreshUser = useCallback(() => {
+    if (!tokenStore.get()) return Promise.resolve(null);
+    return authService.me().then(setUser).catch(() => null);
+  }, []);
+
   const value = useMemo(
     () => ({
       user,
       loading,
       setUser,
+      refreshUser,
       login: (email, password) => authService.login({ email, password }).then(handleAuth),
       register: (fullName, email, password) =>
         authService.register({ full_name: fullName, email, password }).then(handleAuth),
@@ -36,7 +43,7 @@ export function AuthProvider({ children }) {
         setUser(null);
       },
     }),
-    [user, loading, handleAuth],
+    [user, loading, handleAuth, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

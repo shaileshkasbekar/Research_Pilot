@@ -130,10 +130,18 @@ def get_graph():
         from app.services.cancellation import is_cancelled
         from app.rag.vector_store import VectorStore
         from app.tools.fetcher import PageFetcher
+        from app.tools.academic import AcademicSearchTool
         from app.tools.search import WebSearchTool
 
         _graph = build_graph(
-            GraphDeps(llm=LLMService(), search=WebSearchTool(), fetcher=PageFetcher(), vector_store=VectorStore(), is_cancelled=is_cancelled)
+            GraphDeps(
+                llm=LLMService(),
+                search=WebSearchTool(),
+                fetcher=PageFetcher(),
+                vector_store=VectorStore(),
+                is_cancelled=is_cancelled,
+                academic=AcademicSearchTool(),
+            )
         )
     return _graph
 

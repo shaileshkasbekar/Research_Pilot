@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.core.deps import get_current_user, get_owned_project
 from app.core.rate_limit import rate_limit
-from app.database.models import AgentLog, Evidence, Report, ResearchProject, ResearchQuestion, Source, User
+from app.database.models import AgentLog, Document, Evidence, Report, ResearchProject, ResearchQuestion, Source, User
 from app.database.session import get_db
 from app.schemas import (
     ApproveRequest,
@@ -20,9 +20,13 @@ from app.schemas import (
     ProjectSummary,
     QuestionOut,
     ResearchCreate,
+    ScheduleRequest,
     SourceOut,
     VerificationOut,
 )
+from app.routes.documents import document_out
+from app.services.follow_up import queue_round, user_follow_up_rounds
+from app.services.scheduler import utcnow_naive
 from app.services.progress import project_progress
 from app.services.task_runner import submit_research
 
@@ -38,6 +42,7 @@ def _has_report(db: Session, project_id: int) -> bool:
 def _summary(db: Session, p: ResearchProject) -> ProjectSummary:
     out = ProjectSummary.model_validate(p)
     out.report_available = _has_report(db, p.id)
+    out.shared = bool(p.share_token)
     return out
 
 
@@ -67,6 +72,8 @@ def _detail(db: Session, p: ResearchProject) -> ProjectDetail:
         analysis=p.analysis,
         perspectives=p.perspectives,
         follow_up=p.follow_up,
+        share_token=p.share_token,
+        documents=[document_out(d) for d in p.documents],
         questions=[QuestionOut.model_validate(q) for q in p.questions],
         sources=[SourceOut.model_validate(s) for s in p.sources],
         claims=claims,
@@ -87,10 +94,26 @@ def create_research(body: ResearchCreate, user: User = Depends(get_current_user)
     limit = get_settings().max_research_per_day
     if used >= limit:
         raise HTTPException(status_code=429, detail=f"Daily limit of {limit} research runs reached. Try again tomorrow.")
+    doc_ids = list(dict.fromkeys(body.document_ids))
+    max_docs = get_settings().max_documents_per_project
+    if len(doc_ids) > max_docs:
+        raise HTTPException(status_code=422, detail=f"At most {max_docs} documents can be used in one research project")
+    documents = db.scalars(select(Document).where(Document.id.in_(doc_ids), Document.owner_id == user.id)).all() if doc_ids else []
+    if len(documents) != len(doc_ids):
+        raise HTTPException(status_code=404, detail="Document not found")
+    if any(d.project_id is not None for d in documents):
+        raise HTTPException(status_code=409, detail="A document is already used by another research project; upload it again")
     project = ResearchProject(
-        owner_id=user.id, topic=body.topic, depth=body.depth, require_plan_approval=body.require_plan_approval
+        owner_id=user.id,
+        topic=body.topic,
+        depth=body.depth,
+        require_plan_approval=body.require_plan_approval,
+        include_academic=body.include_academic,
     )
     db.add(project)
+    db.flush()
+    for d in documents:
+        d.project_id = project.id
     db.commit()
     submit_research(project.id)
     return _detail(db, project)
@@ -128,6 +151,7 @@ def list_research(
     for p in projects:
         item = ProjectSummary.model_validate(p)
         item.report_available = p.id in with_reports
+        item.shared = bool(p.share_token)
         items.append(item)
     return ProjectPage(items=items, total=total, page=page, page_size=page_size)
 
@@ -175,43 +199,41 @@ def start_follow_up(
     if project.status != "completed" or not _has_report(db, project.id):
         raise HTTPException(status_code=409, detail="Follow-up research needs a completed project with a report")
     limit = get_settings().max_follow_ups_per_project
-    if (project.follow_up_round or 0) >= limit:
+    if user_follow_up_rounds(project) >= limit:
         raise HTTPException(status_code=429, detail=f"This project already used its {limit} follow-up rounds")
-    start = (db.scalar(select(func.max(ResearchQuestion.position)).where(ResearchQuestion.project_id == project.id)) or 0) + 1
     existing = {q.question.lower() for q in project.questions}
     new_questions = [q for q in body.questions if q.lower() not in existing]
     if not new_questions:
         raise HTTPException(status_code=422, detail="These questions were already researched in this project")
-    positions = []
-    for offset, question in enumerate(new_questions):
-        db.add(
-            ResearchQuestion(
-                project_id=project.id, position=start + offset, question=question, search_queries=[question[:150]]
-            )
-        )
-        positions.append(start + offset)
-    project.follow_up = {
-        "status": "queued",
-        "round": (project.follow_up_round or 0) + 1,
-        "questions": new_questions,
-        "question_positions": positions,
-        "requested_at": datetime.now(timezone.utc).isoformat(),
-        "sources_before": db.scalar(select(func.count(Source.id)).where(Source.project_id == project.id)) or 0,
-        "claims_before": db.scalar(select(func.count(Evidence.id)).where(Evidence.project_id == project.id)) or 0,
-    }
-    project.status = "queued"
-    project.error_message = None
-    db.add(
-        AgentLog(
-            project_id=project.id,
-            agent="system",
-            message=f"Follow-up research requested with {len(new_questions)} new question(s)",
-            details={"questions": new_questions},
-        )
-    )
+    queue_round(db, project, kind="follow_up", new_questions=new_questions)
     db.commit()
     db.expire(project, ["questions"])
     submit_research(project.id)
+    return _detail(db, project)
+
+
+@router.put("/{project_id}/schedule", response_model=ProjectDetail)
+def set_schedule(
+    project_id: int, body: ScheduleRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """Scheduled refresh: every N days, search this project's questions again for new sources
+    and write a new report version with a "What changed" section. `interval_days: null` turns it off."""
+    project = get_owned_project(project_id, user, db)
+    if body.interval_days is None:
+        project.refresh_interval_days = None
+        project.next_refresh_at = None
+        message = "Scheduled refresh turned off"
+    else:
+        if not _has_report(db, project.id):
+            raise HTTPException(status_code=409, detail="A schedule needs a project with a finished report")
+        limit = get_settings().max_refreshes_per_project
+        if (project.refresh_count or 0) >= limit:
+            raise HTTPException(status_code=429, detail=f"This project already had its {limit} scheduled refreshes")
+        project.refresh_interval_days = body.interval_days
+        project.next_refresh_at = utcnow_naive() + timedelta(days=body.interval_days)
+        message = f"Scheduled refresh every {body.interval_days} day(s)"
+    db.add(AgentLog(project_id=project.id, agent="system", message=message))
+    db.commit()
     return _detail(db, project)
 
 

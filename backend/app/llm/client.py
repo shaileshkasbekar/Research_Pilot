@@ -9,6 +9,9 @@ unvalidated model output.
 import json
 import logging
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -24,6 +27,67 @@ REASONING_TOKEN_HEADROOM = 1000
 
 class LLMError(Exception):
     pass
+
+
+# ---------------------------------------------------------------- per-run usage + cancellation
+# The graph and the LLM service are shared by all runs, and runs execute on worker threads.
+# A ContextVar gives every run its own accumulator: LangGraph copies the context into the
+# threads that execute nodes, and the dict inside it is shared, so all calls of one run add up.
+_run_scope: ContextVar[dict | None] = ContextVar("llm_run_scope", default=None)
+
+
+def empty_usage() -> dict:
+    return {"calls": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "by_model": {}}
+
+
+@contextmanager
+def usage_scope(cancel_check: Callable[[], bool] | None = None) -> Iterator[dict]:
+    """Collect token usage of every LLM call made inside the block (one research run)."""
+    scope = {"usage": empty_usage(), "cancel_check": cancel_check}
+    token = _run_scope.set(scope)
+    try:
+        yield scope["usage"]
+    finally:
+        _run_scope.reset(token)
+
+
+def record_usage(model: str, usage: dict | None) -> None:
+    scope = _run_scope.get()
+    if scope is None or not usage:
+        return
+    acc = scope["usage"]
+    inp = int(usage.get("input_tokens") or 0)
+    out = int(usage.get("output_tokens") or 0)
+    total = int(usage.get("total_tokens") or (inp + out))
+    acc["calls"] += 1
+    acc["input_tokens"] += inp
+    acc["output_tokens"] += out
+    acc["total_tokens"] += total
+    m = acc["by_model"].setdefault(model, {"calls": 0, "total_tokens": 0})
+    m["calls"] += 1
+    m["total_tokens"] += total
+
+
+def add_usage(a: dict | None, b: dict | None) -> dict:
+    """Sum two usage dicts (used to total follow-up rounds)."""
+    out = empty_usage()
+    for src in (a or {}, b or {}):
+        for k in ("calls", "input_tokens", "output_tokens", "total_tokens"):
+            out[k] += int(src.get(k) or 0)
+        for model, v in (src.get("by_model") or {}).items():
+            m = out["by_model"].setdefault(model, {"calls": 0, "total_tokens": 0})
+            m["calls"] += int(v.get("calls") or 0)
+            m["total_tokens"] += int(v.get("total_tokens") or 0)
+    return out
+
+
+def check_run_cancelled() -> None:
+    """Stop before spending tokens on a run the user already cancelled."""
+    scope = _run_scope.get()
+    if scope and scope.get("cancel_check") and scope["cancel_check"]():
+        from app.graph.deps import RunCancelled
+
+        raise RunCancelled()
 
 
 def _extract_json(text: str) -> str:
@@ -77,7 +141,9 @@ class LLMService:
             HumanMessage(content=user),
         ]
         last_error: Exception | None = None
+        model = self.settings.groq_fast_model if fast else self.settings.groq_model
         for attempt in range(2):
+            check_run_cancelled()
             try:
                 response = self._chat(fast, max_tokens).invoke(messages)
             except Exception as exc:  # noqa: BLE001 - Groq raises various error types
@@ -87,6 +153,7 @@ class LLMService:
                     messages.append(HumanMessage(content="Your previous output was not valid JSON. Return valid JSON only."))
                     continue
                 raise LLMError(f"LLM request failed: {exc}") from exc
+            record_usage(model, getattr(response, "usage_metadata", None))
             content = response.content if isinstance(response.content, str) else str(response.content)
             try:
                 return schema.model_validate_json(_extract_json(content))

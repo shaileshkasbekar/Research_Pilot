@@ -9,7 +9,15 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://localhost:8000",
+      // VITE_PROXY_TARGET lets the browser tests point the app at their own test API.
+      "/api": process.env.VITE_PROXY_TARGET || "http://localhost:8000",
     },
+  },
+  // Unit tests (Vitest + Testing Library). Browser tests live in e2e/ and run with Playwright.
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.js"],
+    include: ["src/**/*.test.{js,jsx}"],
+    css: false,
   },
 });

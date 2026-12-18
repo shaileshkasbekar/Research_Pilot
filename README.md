@@ -7,6 +7,19 @@ report with clickable citations. Reports can be downloaded as PDF, Word (DOCX) o
 **Core rule:** every claim in a report is linked to a passage that was actually retrieved, or it is explicitly marked
 unverified or uncited. The language model's confidence is never treated as evidence.
 
+### What's new in 2.1
+| Area | What it does |
+|---|---|
+| **Your own documents** | Upload PDF, Word (.docx), .txt or .md files (up to 5 per project, 10 MB each). Their text is extracted, checked for injected instructions, and used as sources next to the web results, with citations like any other source. Scanned (image-only) PDFs are rejected with a hint to run OCR first. |
+| **Academic papers** | Optional switch: also search **arXiv, PubMed and Semantic Scholar** (free APIs, no keys). Paper abstracts become sources, with authors, year and venue. A provider that is down is skipped. |
+| **Ask the report** | Ask questions about a finished report. Answers use only the project's own passages and claims, every statement is cited, invented citations are removed, and "not enough evidence" is said plainly. Questions are saved per project. |
+| **Share links** | Create a read-only public link to the latest report (and its PDF) that works without an account. It shows no owner information and can be turned off at any time. |
+| **Scheduled refresh** | Daily, weekly, every 2 weeks or monthly, the agents search the project's questions again for newer sources and write a new report version with a "What changed" section. Refreshes don't use up follow-up rounds. |
+| **AI token usage** | Every language-model call in a run is counted (input/output tokens, per model, per follow-up round, per question). The Usage page shows totals, tokens per day and per model. |
+| **Password reset + email verification** | "Forgot password?" sends a signed, single-use link that expires in 30 minutes. New accounts get a verification email. Without SMTP settings the links are written to the backend log. |
+| **Faster cancellation** | A cancelled run also stops before the next AI call or retry, not only between steps. |
+| **Tests + CI** | 54 backend tests, 17 frontend unit tests (Vitest + Testing Library), 5 browser tests (Playwright) and a GitHub Actions pipeline that also checks the migrations on MySQL 8.4. |
+
 ### What's new in 2.0
 | Area | What it does |
 |---|---|
@@ -56,25 +69,28 @@ ResearchPilot/
 │   ├── app/
 │   │   ├── agents/        # the 6 agents + prompts + citation validator (pure functions)
 │   │   ├── graph/         # LangGraph state, routing rules, depth presets, graph builder
-│   │   ├── tools/         # web search, page fetcher, URL utils, sanitizer, credibility
+│   │   ├── tools/         # web + academic search, page fetcher, URL utils, sanitizer, credibility
 │   │   ├── rag/           # ChromaDB vector store + chunking
 │   │   ├── llm/           # Groq client with validated JSON output
 │   │   ├── database/      # SQLAlchemy models + session
-│   │   ├── routes/        # REST endpoints (auth, research, reports, health)
-│   │   ├── services/      # research runner, task runner, PDF export
+│   │   ├── routes/        # REST endpoints (auth, research, reports, documents, public, stats, health)
+│   │   ├── services/      # research runner, task runner, scheduler, Q&A, documents, email, exports
 │   │   ├── worker/        # Celery app (production background tasks)
 │   │   ├── core/          # security (bcrypt, JWT) + FastAPI dependencies
 │   │   ├── schemas.py     # API request/response validation
 │   │   └── main.py
-│   ├── tests/             # unit + integration tests (fake LLM/search, no network)
+│   ├── tests/             # unit + integration tests (fake LLM/search, no network) + e2e_server.py
 │   ├── eval/              # evaluation dataset + harness with measurable metrics
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
-│   ├── src/{components,pages,services,context}/ + App.jsx
+│   ├── src/{components,pages,services,context,utils}/ + App.jsx (+ *.test.jsx unit tests)
+│   ├── e2e/               # Playwright browser tests
 │   ├── nginx.conf
 │   └── Dockerfile
+├── .github/workflows/ci.yml
 ├── docker-compose.yml
+├── DEPLOY.md
 └── README.md
 ```
 
@@ -216,12 +232,12 @@ npm run dev
 ```
 Open http://localhost:5173, register, and start a **Quick** research run.
 
-### Tests (offline, about 5 seconds)
+### Tests (offline, about 15 seconds)
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest
 ```
-The 45 tests cover URL deduplication, the injection sanitizer, quote checking, credibility scoring, chunking,
+The 54 backend tests cover URL deduplication, the injection sanitizer, quote checking, credibility scoring, chunking,
 verification status rules, citation validation, every routing decision, the **full LangGraph workflow with fake
 services** (deduplication, failed pages, invented quotes, invented passage IDs, invented citations, invented
 contradiction sources), plan-approval pause and resume, auth, authorization (users can't see each other's projects),
@@ -229,7 +245,28 @@ PDF and Markdown export, and deletion. Version 2.0 adds tests for perspectives (
 gap analysis, follow-up versions and their limits, report comparison and its authorization, the knowledge graph,
 progress/logs, DOCX export, pagination, the SSE stream and stream-token scoping, dashboard/usage/eval stats, profile,
 password and account deletion, login rate limiting, SSRF blocking, source evaluation rules, title cleaning and the
-v1 → v2 database migration.
+v1 → v2 database migration. Version 2.1 adds token accounting, share links, report Q&A (citation filtering), academic
+sources, document upload (file-type checks, ownership, one project per document), scheduled refresh, password reset
+(single use) and email verification.
+
+**Frontend unit tests** (Vitest + Testing Library, about 3 seconds):
+```powershell
+cd frontend
+npm test
+```
+
+**Browser tests** (Playwright). These start their own API on port 8001 (with offline fakes, so no keys or internet are needed) and
+their own website on port 5174, so your normal servers on 8000 and 5173 can keep running:
+```powershell
+cd frontend
+npx playwright install chromium   # first time only (or: $env:PW_CHANNEL="chrome" to use your installed Chrome)
+npm run test:e2e
+```
+They sign up, run research with a document and academic papers, ask the report a question, share a link and open it
+logged out, schedule a refresh, reset a forgotten password and verify an email address.
+
+**CI:** `.github/workflows/ci.yml` runs all three suites on every push and pull request, plus the Alembic migrations
+(upgrade, downgrade, upgrade, `alembic check`) on a real MySQL 8.4 server.
 
 ### Evaluation (real Groq + real web search)
 ```powershell
@@ -244,7 +281,7 @@ nothing until you have actually run the suite. Add your own cases to `eval/datas
 
 ### Database migrations
 The schema is managed by Alembic and upgraded automatically when the backend starts. An existing 1.x database is
-detected, marked as the baseline (`0001`) and upgraded to `0002`. Nothing is dropped, and existing projects and reports are
+detected, marked as the baseline (`0001`) and upgraded to the latest revision (`0003` in 2.1). Nothing is dropped, and existing projects and reports are
 kept. To run it by hand: `cd backend; .\.venv\Scripts\python.exe -m alembic upgrade head`.
 
 ---
@@ -256,6 +293,8 @@ docker compose up --build
 ```
 Open http://localhost:8080. Compose runs `mysql`, `redis`, `backend` (API), `worker` (Celery) and `frontend`
 (nginx serving the React build and proxying `/api`).
+
+See **[DEPLOY.md](DEPLOY.md)** for a step-by-step guide to putting it on a server with HTTPS and email.
 
 **Deploying to AWS:** the simplest path is an EC2 instance (t3.medium) with Docker, running the same compose file.
 Put it behind an HTTPS load balancer or Caddy, and set `CORS_ORIGINS` to your domain. A more managed setup uses ECS
@@ -270,7 +309,7 @@ store.
 |---|---|---|
 | POST | `/api/auth/register` · `/api/auth/login` | Returns a JWT |
 | GET | `/api/auth/me` | Current user |
-| POST | `/api/research` | Start research `{topic, depth: quick/detailed/deep, require_plan_approval}` → 202 |
+| POST | `/api/research` | Start research `{topic, depth: quick/detailed/deep, require_plan_approval, include_academic, document_ids}` → 202 |
 | GET | `/api/research` | History |
 | GET | `/api/research/{id}` | Status, plan, questions, sources, claims + verification, logs |
 | POST | `/api/research/{id}/approve` | Approve (optionally edited) plan `{questions?}` |
@@ -286,6 +325,13 @@ store.
 | GET | `/api/stats/dashboard?days=` · `/api/stats/usage` · `/api/eval/results` | Dashboard, usage and evaluation data |
 | PATCH | `/api/auth/me` · POST `/api/auth/me/password` · DELETE `/api/auth/me` | Profile, password, delete account |
 | GET | `/api/health` | Version, uptime, DB latency, schema revision |
+| POST | `/api/documents` (multipart `file`) · GET `/api/documents?unused=` · DELETE `/api/documents/{id}` | Upload / list / delete your documents (attach with `document_ids` when starting research) |
+| POST · DELETE | `/api/research/{id}/share` | Create (or return) / turn off the public read-only link |
+| GET | `/api/public/reports/{token}` · `/api/public/reports/{token}/pdf` | Shared report, no login |
+| POST | `/api/research/{id}/ask` `{question}` · GET `/api/research/{id}/questions` | Ask the report (cited answer) / past questions |
+| PUT | `/api/research/{id}/schedule` `{interval_days: 1-90 or null}` | Scheduled refresh on / off |
+| POST | `/api/auth/forgot-password` · `/api/auth/reset-password` | Email a reset link (always 202) / set a new password with it |
+| POST | `/api/auth/verify-email/send` · `/api/auth/verify-email` | Send a verification link / confirm it |
 
 ---
 
@@ -312,14 +358,18 @@ store.
 | 1.x | Auth, depth levels, planning, search, extraction, verification, credibility, contradictions, gaps, RAG, plan approval, versions, PDF/Markdown, usage limit | ✅ |
 | 2.0 | SSE live execution, multi-perspective analysis, follow-up research with change tracking, report comparison, knowledge graph, multi-factor source evaluation, gap intelligence, DOCX, dashboards, evaluation page | ✅ |
 | 2.0 | Alembic, rate limiting, in-run cancellation, JSON logs, SSRF/CSP/JWT hardening, pagination | ✅ |
+| 2.1 | Your own documents, academic papers, ask the report, share links, scheduled refresh, token usage, password reset, email verification | ✅ |
+| 2.1 | Frontend unit tests, browser tests, GitHub Actions CI, deployment guide | ✅ |
 
 **Known limitations**
-- Language-model token usage is not recorded, so the usage page does not show it.
-- Cancellation is checked between searches, fetches and batches; an LLM call already in flight finishes first.
+- Cancellation is checked between steps and before every AI call; an AI call already in flight finishes first.
+- Scanned PDFs (images only) are not read: there is no OCR. Run OCR first, or paste the text into a .txt file.
+- Academic sources use the paper abstract, not the full paper.
+- Emails need an SMTP server (for example Gmail with an app password); without one, links appear in the backend log.
+- Email verification is shown in Settings but does not block any feature.
+- Scheduled refreshes run inside the API process: with several API processes, enable the scheduler on one only.
 - The knowledge graph shows at most 150 claims.
 - SSRF checks resolve DNS before fetching; a DNS-rebinding attack between check and connect is still theoretically possible.
 - The SSE token travels in the query string (EventSource cannot send headers); it is short-lived and scoped to one project.
 - Reports created before 2.0 have no claims snapshot, so comparing against them falls back to sources and counts.
-- There are no frontend unit tests or browser end-to-end tests yet.
-
-Suggested next steps: token accounting per run, shareable read-only report links, scheduled re-runs of a project.
+- Accounts are single-user: there are no shared team workspaces.

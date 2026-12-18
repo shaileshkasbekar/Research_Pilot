@@ -12,19 +12,23 @@ import {
   History,
   Lightbulb,
   Loader2,
+  MessageCircleQuestion,
   Microscope,
   Telescope,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { CredibilityBadge, DepthBadge, VERIFICATION } from "../components/Badges";
+import AskPanel from "../components/AskPanel";
 import CitedText, { CitationChip } from "../components/CitedText";
 import ErrorAlert from "../components/ErrorAlert";
 import { DomainAvatar } from "../components/SourceList";
+import ShareButton from "../components/ShareButton";
 import Spinner from "../components/Spinner";
 import { getErrorMessage } from "../services/api";
-import { researchService } from "../services/researchService";
+import { publicService, researchService } from "../services/researchService";
 import { GapPanel, PerspectivesPanel } from "./project/WorkspacePage";
+import { linkProps } from "../utils/sources";
 
 function Section({ id, title, icon: Icon, children }) {
   return (
@@ -83,9 +87,16 @@ function VerificationBar({ summary }) {
   );
 }
 
+/**
+ * The full report. Two modes:
+ * - /research/:id/report  — the owner's view, with exports, versions, sharing and Q&A.
+ * - /shared/:token        — the read-only public view of a shared report (no login).
+ */
 export default function ReportPage() {
-  const { id } = useParams();
+  const { id, token } = useParams();
+  const isPublic = Boolean(token);
   const [report, setReport] = useState(null);
+  const [project, setProject] = useState(null);
   const [versions, setVersions] = useState([]);
   const [version, setVersion] = useState(null);
   const [error, setError] = useState("");
@@ -94,13 +105,22 @@ export default function ReportPage() {
   const load = useCallback(async () => {
     setError("");
     try {
-      const [r, v] = await Promise.all([researchService.report(id, version), researchService.reportVersions(id)]);
+      if (isPublic) {
+        setReport(await publicService.report(token));
+        return;
+      }
+      const [r, v, p] = await Promise.all([
+        researchService.report(id, version),
+        researchService.reportVersions(id),
+        researchService.get(id),
+      ]);
       setReport(r);
       setVersions(v);
+      setProject(p);
     } catch (err) {
       setError(getErrorMessage(err));
     }
-  }, [id, version]);
+  }, [id, token, isPublic, version]);
 
   useEffect(() => {
     load();
@@ -129,9 +149,10 @@ export default function ReportPage() {
             ["limitations", "Limitations"],
             ["conclusion", "Conclusion"],
             ["references", "References"],
+            !isPublic && ["ask", "Ask the report"],
           ].filter(Boolean)
         : [],
-    [content],
+    [content, isPublic],
   );
   const tocIds = useMemo(() => toc.map(([key]) => key), [toc]);
   const activeId = useActiveSection(tocIds);
@@ -149,7 +170,7 @@ export default function ReportPage() {
 
   if (!report) {
     return (
-      <div className="py-10">
+      <div className={isPublic ? "mx-auto max-w-3xl px-4 py-16" : "py-10"}>
         {error ? <ErrorAlert message={error} onRetry={load} /> : <Spinner label="Loading report…" />}
       </div>
     );
@@ -158,7 +179,7 @@ export default function ReportPage() {
   const vs = content.verification_summary || {};
 
   return (
-    <div className="pb-24">
+    <div className={isPublic ? "mx-auto max-w-7xl px-3 pt-3 pb-24 sm:px-6 sm:pt-6" : "pb-24"}>
       {/* Cover */}
       <header className="theme-fixed relative isolate overflow-hidden rounded-3xl bg-slate-950 text-white">
         <div aria-hidden className="absolute inset-0 -z-10">
@@ -167,13 +188,20 @@ export default function ReportPage() {
           <div className="bg-dots absolute inset-0 opacity-30" />
         </div>
         <div className="px-6 pt-8 pb-28 sm:px-10">
-          <Link to={`/research/${id}`} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 hover:text-white">
-            <ArrowLeft className="h-4 w-4" /> Back to research workspace
-          </Link>
+          {isPublic ? (
+            <Link to="/" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 hover:text-white">
+              Shared with ResearchPilot · read-only
+            </Link>
+          ) : (
+            <Link to={`/research/${id}`} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 hover:text-white">
+              <ArrowLeft className="h-4 w-4" /> Back to research workspace
+            </Link>
+          )}
           <div className="mt-8 max-w-4xl animate-fade-up">
             <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-semibold text-indigo-200">
               <FileText className="h-3.5 w-3.5" /> Research report{versions.length > 1 ? ` · v${report.version}` : ""}
               {report.origin === "follow_up" ? " · follow-up" : ""}
+              {report.origin === "refresh" ? " · scheduled refresh" : ""}
             </span>
             <h1 className="mt-5 text-3xl leading-tight font-extrabold text-white sm:text-4xl lg:text-5xl">{content.title}</h1>
             <p className="mt-4 text-lg text-slate-300">{content.topic}</p>
@@ -198,7 +226,10 @@ export default function ReportPage() {
               <>
                 <select className="input w-auto" value={report.version} onChange={(e) => setVersion(Number(e.target.value))} aria-label="Report version">
                   {versions.map((v) => (
-                    <option key={v.id} value={v.version}>Version {v.version}{v.origin === "follow_up" ? " (follow-up)" : ""}</option>
+                    <option key={v.id} value={v.version}>
+                      Version {v.version}
+                      {v.origin === "follow_up" ? " (follow-up)" : v.origin === "refresh" ? " (refresh)" : ""}
+                    </option>
                   ))}
                 </select>
                 {report.version > 1 && (
@@ -212,6 +243,13 @@ export default function ReportPage() {
                 )}
               </>
             )}
+            {isPublic ? (
+              <a className="btn-primary" href={publicService.pdfUrl(token)} download>
+                <FileDown className="h-4 w-4" /> Download PDF
+              </a>
+            ) : (
+              <>
+            {project && <ShareButton projectId={id} initialToken={project.share_token} />}
             <button className="btn-secondary" onClick={() => download("docx")} disabled={!!downloading}>
               {downloading === "docx" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileType2 className="h-4 w-4" />} Word
             </button>
@@ -222,6 +260,8 @@ export default function ReportPage() {
               {downloading === "pdf" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
               {downloading === "pdf" ? "Preparing…" : "Download PDF"}
             </button>
+              </>
+            )}
           </div>
         </div>
         {error && <div className="mt-4"><ErrorAlert message={error} /></div>}
@@ -278,6 +318,11 @@ export default function ReportPage() {
             {content.changes && (
               <Section id="changes" title={`What changed since version ${content.changes.previous_version}`} icon={History}>
                 <div className="card space-y-3 p-6">
+                  {content.changes.kind === "refresh" && (
+                    <p className="text-sm text-slate-600">
+                      Scheduled refresh: the research questions were searched again to find newer sources.
+                    </p>
+                  )}
                   {content.changes.follow_up_questions?.length > 0 && (
                     <div>
                       <p className="text-sm font-semibold text-slate-900">Follow-up questions investigated</p>
@@ -289,7 +334,7 @@ export default function ReportPage() {
                   <ul className="space-y-1.5 text-sm text-slate-700">
                     {content.changes.lines.map((l) => <li key={l} className="flex gap-2"><span className="text-indigo-500">→</span>{l}</li>)}
                   </ul>
-                  {report.version > 1 && (
+                  {!isPublic && report.version > 1 && (
                     <Link to={`/compare?base=${id}&bv=${content.changes.previous_version}&target=${id}&tv=${report.version}`} className="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 hover:underline">
                       <GitCompareArrows className="h-4 w-4" /> See the full comparison
                     </Link>
@@ -421,7 +466,7 @@ export default function ReportPage() {
               <ol className="space-y-3">
                 {content.references.map((r) => (
                   <li key={r.number}>
-                    <a href={r.url} target="_blank" rel="noopener noreferrer" className="card card-hover group flex items-start gap-4 p-4">
+                    <a {...linkProps(r.url)} className="card card-hover group flex items-start gap-4 p-4">
                       <DomainAvatar domain={r.domain} className="h-10 w-10 text-sm" />
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-slate-900 group-hover:text-indigo-700">
@@ -447,13 +492,23 @@ export default function ReportPage() {
                     {content.other_sources.map((r) => (
                       <li key={r.number}>
                         <span className="font-mono text-xs text-slate-400">[{r.number}]</span>{" "}
-                        <a href={r.url} target="_blank" rel="noopener noreferrer" className="hover:text-indigo-600 hover:underline">{r.title}</a>
+                        <a {...linkProps(r.url)} className="hover:text-indigo-600 hover:underline">{r.title}</a>
                       </li>
                     ))}
                   </ul>
                 </details>
               )}
             </Section>
+
+            {!isPublic && (
+              <Section id="ask" title="Ask the report" icon={MessageCircleQuestion}>
+                <AskPanel
+                  projectId={id}
+                  sources={sources}
+                  disabled={project && !["completed", "failed", "cancelled"].includes(project.status)}
+                />
+              </Section>
+            )}
           </article>
         </div>
       </div>

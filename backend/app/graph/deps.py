@@ -19,6 +19,7 @@ class GraphDeps:
     fetcher: Any  # PageFetcher-like: .fetch(url) -> FetchedPage
     vector_store: Any  # VectorStore-like: .add_source(), .query()
     is_cancelled: Callable[[int], bool] | None = None  # project_id -> cancelled?
+    academic: Any = None  # AcademicSearchTool-like: .search(query) -> list[Paper]; used when the run asks for it
 
     def check_cancelled(self, state: dict) -> None:
         """Called between expensive steps inside a node (each fetch, each LLM batch)."""

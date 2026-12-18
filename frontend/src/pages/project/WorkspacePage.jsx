@@ -26,6 +26,7 @@ import AgentPipeline from "../../components/AgentPipeline";
 import CitedText from "../../components/CitedText";
 import ErrorAlert from "../../components/ErrorAlert";
 import PlanApproval from "../../components/PlanApproval";
+import SchedulePanel from "../../components/SchedulePanel";
 import Spinner from "../../components/Spinner";
 import { formatDuration } from "../../components/ui";
 import { getErrorMessage } from "../../services/api";
@@ -74,7 +75,9 @@ function LiveExecution() {
       {active && <div className="absolute inset-x-0 top-0 h-1 animate-shimmer bg-linear-to-r from-indigo-500 via-fuchsia-400 to-indigo-500 bg-[length:200%_100%]" />}
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold">{followUpRunning ? `Follow-up research · round ${project.follow_up.round}` : "Live execution"}</h2>
+          <h2 className="text-base font-bold">{followUpRunning
+              ? `${project.follow_up.kind === "refresh" ? "Scheduled refresh" : "Follow-up research"} · round ${project.follow_up.round}`
+              : "Live execution"}</h2>
           <p className="text-sm text-slate-500">
             {active
               ? progress
@@ -368,7 +371,9 @@ function FollowUpPanel() {
     if (q.length >= 5 && !selected.includes(q) && selected.length < 5) setSelected((s) => [...s, q]);
     setCustom("");
   };
-  const remaining = limit == null ? null : limit - (project.follow_up_round || 0);
+  // Scheduled refreshes do not count against the user's own follow-up rounds.
+  const used = (project.follow_up_round || 0) - (project.refresh_count || 0);
+  const remaining = limit == null ? null : limit - used;
   const rounds = project.metrics?.follow_up_rounds || [];
 
   const start = async () => {
@@ -457,7 +462,7 @@ function FollowUpPanel() {
             <ul className="space-y-1.5 text-sm text-slate-600">
               {rounds.map((r) => (
                 <li key={r.round}>
-                  Round {r.round}: +{r.sources_added} sources, +{r.claims_added} claims in {formatDuration(r.duration_seconds)}
+                  Round {r.round}{r.kind === "refresh" ? " (scheduled refresh)" : ""}: +{r.sources_added} sources, +{r.claims_added} claims in {formatDuration(r.duration_seconds)}
                 </li>
               ))}
             </ul>
@@ -492,7 +497,7 @@ export default function WorkspacePage() {
           <div>
             <p className="font-display text-lg font-bold">
               Report ready{report ? ` · version ${report.version}` : ""}
-              {report?.origin === "follow_up" ? " (follow-up)" : ""}
+              {report?.origin === "follow_up" ? " (follow-up)" : report?.origin === "refresh" ? " (scheduled refresh)" : ""}
             </p>
             <p className="text-sm text-indigo-100">
               {report?.changes
@@ -509,6 +514,7 @@ export default function WorkspacePage() {
       {!active && project.perspectives && <PerspectivesPanel perspectives={project.perspectives} sources={sources} />}
       {!active && report && <GapPanel gaps={report.content.gap_analysis} llmGaps={report.content.research_gaps || []} />}
       {project.status === "completed" && project.report_available && <FollowUpPanel />}
+      {project.report_available && !active && <SchedulePanel project={project} onChange={setProject} />}
 
       <section>
         <h2 className="mb-4 text-lg font-bold">Agent activity</h2>

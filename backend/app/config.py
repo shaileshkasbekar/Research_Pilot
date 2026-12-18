@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     # --- Search ---
     search_provider: str = "auto"  # auto | tavily | duckduckgo
     tavily_api_key: str = ""
+    # Academic papers (free public APIs, no key needed). Used when a project enables them.
+    academic_providers: str = "arxiv,pubmed,semantic_scholar"
+    academic_results_per_query: int = 3
+    semantic_scholar_api_key: str = ""  # optional: higher rate limit
 
     # --- Web fetching ---
     fetch_timeout_seconds: float = 15.0
@@ -61,10 +65,35 @@ class Settings(BaseSettings):
     # --- Usage limits ---
     max_research_per_day: int = 20
     max_follow_ups_per_project: int = 3
+    max_questions_per_day: int = 100  # questions asked about reports (each one is an LLM call)
+
+    # --- Uploaded documents ---
+    max_upload_mb: int = 10
+    max_documents_per_project: int = 5
+    max_document_chars: int = 60_000  # text kept per document (and used as one research source)
+
+    # --- Scheduled refresh ---
+    refresh_scheduler_enabled: bool = True
+    refresh_check_interval_seconds: int = 300
+    max_refreshes_per_project: int = 12
+
+    # --- Email (password reset, email verification) ---
+    # Without SMTP_HOST, emails are not sent: in development the link is written to the server log.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "ResearchPilot <no-reply@localhost>"
+    smtp_use_tls: bool = True
+    # Public address of the website, used to build links in emails and share links.
+    app_base_url: str = "http://localhost:5173"
+    password_reset_ttl_minutes: int = 30
+    email_verify_ttl_hours: int = 48
 
     # --- Rate limiting (requests per minute per client IP; 0 disables) ---
     auth_rate_limit_per_minute: int = 10
     research_rate_limit_per_minute: int = 6
+    public_rate_limit_per_minute: int = 60  # anonymous views of shared reports, per IP
     trust_proxy_headers: bool = False  # true behind nginx (docker-compose sets it)
 
     # --- Live updates (Server-Sent Events) ---

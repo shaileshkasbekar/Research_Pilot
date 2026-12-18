@@ -1,4 +1,5 @@
-"""Password hashing (bcrypt) and JWT access tokens."""
+"""Password hashing (bcrypt), JWT access tokens, stream tokens and email-link tokens."""
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
@@ -69,5 +70,35 @@ def decode_stream_token(token: str, project_id: int) -> int | None:
         if payload.get("typ") != "stream" or payload.get("pid") != project_id:
             return None
         return int(payload["sub"])
+    except (jwt.PyJWTError, KeyError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- one-purpose tokens (email links)
+def fingerprint(value: str) -> str:
+    """Short hash of a value the token depends on (password hash, email address)."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+
+
+def create_purpose_token(user_id: int, purpose: str, bound_to: str, ttl: timedelta) -> str:
+    """Signed link token for "reset" (password reset) or "verify" (email verification).
+
+    `bound_to` is fingerprinted into the token: a reset token is bound to the current password
+    hash, so it stops working once the password changes (single use); a verification token is
+    bound to the email address it was sent to.
+    """
+    s = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {"sub": str(user_id), "typ": purpose, "fp": fingerprint(bound_to), "iat": now, "exp": now + ttl}
+    return jwt.encode(payload, s.jwt_secret, algorithm=s.jwt_algorithm)
+
+
+def decode_purpose_token(token: str, purpose: str) -> tuple[int, str] | None:
+    s = get_settings()
+    try:
+        payload = jwt.decode(token, s.jwt_secret, algorithms=[s.jwt_algorithm], options={"require": ["exp", "sub"]})
+        if payload.get("typ") != purpose or not payload.get("fp"):
+            return None
+        return int(payload["sub"]), str(payload["fp"])
     except (jwt.PyJWTError, KeyError, ValueError):
         return None

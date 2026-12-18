@@ -4,6 +4,7 @@ import { CredibilityBadge, VerificationBadge } from "../../components/Badges";
 import { DomainAvatar } from "../../components/SourceList";
 import { EmptyState, Pagination } from "../../components/ui";
 import { useProject } from "./ProjectLayout";
+import { linkProps } from "../../utils/sources";
 
 const FACTORS = [
   ["domain", "Publisher reputation"],
@@ -13,7 +14,7 @@ const FACTORS = [
   ["evidence_quality", "Evidence quality"],
   ["independence", "Independence"],
 ];
-const TYPE_LABEL = { primary: "Primary source", secondary: "Secondary source", unknown: "Type unknown" };
+const TYPE_LABEL = { primary: "Primary source", secondary: "Secondary source", uploaded: "Your document", unknown: "Type unknown" };
 const PAGE = 12;
 
 function FactorBars({ evaluation }) {
@@ -55,7 +56,7 @@ function SourceCard({ source, claims, supports, contradicts }) {
         <DomainAvatar domain={source.domain} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-3">
-            <a href={source.url} target="_blank" rel="noopener noreferrer" className="group line-clamp-2 font-semibold text-slate-900 hover:text-indigo-700">
+            <a {...linkProps(source.url)} className="group line-clamp-2 font-semibold text-slate-900 hover:text-indigo-700">
               <span className="mr-1.5 font-mono text-xs text-indigo-500">[{source.citation_number}]</span>
               {source.title}
               <ExternalLink className="ml-1 inline h-3.5 w-3.5 text-slate-300 group-hover:text-indigo-500" />
@@ -186,6 +187,7 @@ export default function EvidencePage() {
             <option value="all">All types</option>
             <option value="primary">Primary</option>
             <option value="secondary">Secondary</option>
+            <option value="uploaded">Your documents</option>
             <option value="unknown">Unknown</option>
           </select>
           <select className="input w-auto" value={sort} onChange={set(setSort)} aria-label="Sort">

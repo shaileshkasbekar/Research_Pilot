@@ -355,10 +355,13 @@ def test_migration_upgrades_v1_database_without_losing_data(tmp_path):
     migrate(engine)
 
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
         assert conn.execute(text("SELECT email FROM users")).scalar() == "old@example.com"
+        # The v1 user is kept and simply starts as "not verified".
+        assert conn.execute(text("SELECT email_verified FROM users")).scalar() in (0, False)
     columns = {c["name"] for c in inspect(engine).get_columns("research_projects")}
-    assert {"perspectives", "follow_up_round", "follow_up"} <= columns
+    assert {"perspectives", "follow_up_round", "follow_up", "share_token", "include_academic", "refresh_interval_days"} <= columns
+    assert {"documents", "report_questions"} <= set(inspect(engine).get_table_names())
     migrate(engine)  # running again is a no-op
 
 

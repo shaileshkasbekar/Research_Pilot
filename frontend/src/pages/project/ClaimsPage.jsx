@@ -4,6 +4,7 @@ import { VERIFICATION, VerificationBadge } from "../../components/Badges";
 import { StackedBar } from "../../components/charts";
 import { EmptyState, Pagination } from "../../components/ui";
 import { useProject } from "./ProjectLayout";
+import { linkProps } from "../../utils/sources";
 
 const ORDER = ["supported", "partially_supported", "contradicted", "unverified"];
 const STATUS_COLOR = { supported: "#10b981", partially_supported: "#a3e635", contradicted: "#f43f5e", unverified: "#94a3b8" };
@@ -19,9 +20,7 @@ export function SourceChip({ n, source }) {
   if (!source) return <span className="font-mono text-[11px] text-slate-400">{n}</span>;
   return (
     <a
-      href={source.url}
-      target="_blank"
-      rel="noopener noreferrer"
+      {...linkProps(source.url)}
       title={`${source.title} (${source.domain})`}
       className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
     >

@@ -1,4 +1,4 @@
-import { KeyRound, Loader2, Monitor, Moon, Settings, Sun, Trash2, UserRound } from "lucide-react";
+import { BadgeCheck, KeyRound, Loader2, MailWarning, Monitor, Moon, Settings, Sun, Trash2, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import ErrorAlert from "../components/ErrorAlert";
@@ -28,6 +28,45 @@ function Panel({ icon: Icon, title, description, children, danger }) {
 
 function Saved({ show }) {
   return show ? <span className="text-sm font-medium text-emerald-600">Saved</span> : null;
+}
+
+function EmailStatus({ user }) {
+  const [state, setState] = useState({ busy: false, message: "", error: "" });
+  if (!user) return null;
+  if (user.email_verified) {
+    return (
+      <p className="mt-5 flex items-center gap-2 border-t border-slate-100 pt-4 text-sm text-emerald-700">
+        <BadgeCheck className="h-4 w-4" /> Email address verified
+      </p>
+    );
+  }
+  const resend = async () => {
+    setState({ busy: true, message: "", error: "" });
+    try {
+      const r = await authService.resendVerification();
+      setState({
+        busy: false,
+        error: "",
+        message: r.email_configured === false
+          ? "Email sending is not set up on this server, so the link was written to the server log instead."
+          : "Verification email sent. Open the link in it to finish.",
+      });
+    } catch (err) {
+      setState({ busy: false, message: "", error: getErrorMessage(err) });
+    }
+  };
+  return (
+    <div className="mt-5 space-y-3 border-t border-slate-100 pt-4">
+      <p className="flex items-center gap-2 text-sm text-amber-700">
+        <MailWarning className="h-4 w-4" /> Email address not verified yet
+      </p>
+      <button className="btn-secondary" onClick={resend} disabled={state.busy}>
+        {state.busy && <Loader2 className="h-4 w-4 animate-spin" />} Send verification email
+      </button>
+      {state.message && <p className="text-xs text-slate-500">{state.message}</p>}
+      <ErrorAlert message={state.error} />
+    </div>
+  );
 }
 
 export default function SettingsPage() {
@@ -106,6 +145,7 @@ export default function SettingsPage() {
             </div>
             <ErrorAlert message={profile.error} />
           </form>
+          <EmailStatus user={user} />
         </Panel>
 
         <Panel icon={Moon} title="Appearance" description="ResearchPilot is designed dark-first. Your choice is saved on this device.">

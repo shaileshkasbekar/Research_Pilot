@@ -1,8 +1,9 @@
-import { ArrowRight, Brain, Loader2, Search, Sparkles, Zap } from "lucide-react";
+import { ArrowRight, Brain, FileUp, GraduationCap, Loader2, Search, Sparkles, Zap } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getErrorMessage } from "../services/api";
 import { researchService } from "../services/researchService";
+import DocumentPicker from "./DocumentPicker";
 import ErrorAlert from "./ErrorAlert";
 
 const DEPTHS = [
@@ -23,6 +24,8 @@ export default function NewResearchForm() {
   const [topic, setTopic] = useState("");
   const [depth, setDepth] = useState("quick");
   const [approval, setApproval] = useState(false);
+  const [academic, setAcademic] = useState(false);
+  const [documentIds, setDocumentIds] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -35,7 +38,13 @@ export default function NewResearchForm() {
     }
     setSubmitting(true);
     try {
-      const project = await researchService.create({ topic: topic.trim(), depth, require_plan_approval: approval });
+      const project = await researchService.create({
+        topic: topic.trim(),
+        depth,
+        require_plan_approval: approval,
+        include_academic: academic,
+        document_ids: documentIds,
+      });
       navigate(`/research/${project.id}`);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -108,25 +117,60 @@ export default function NewResearchForm() {
         </div>
       </fieldset>
 
-      <div className="flex flex-col gap-5 border-t border-slate-100 pt-6 sm:flex-row sm:items-center sm:justify-between">
-        <label className="flex cursor-pointer items-start gap-3">
-          <span className="relative mt-0.5 inline-flex">
-            <input type="checkbox" checked={approval} onChange={(e) => setApproval(e.target.checked)} className="peer sr-only" />
-            <span className="h-6 w-11 rounded-full bg-slate-200 transition peer-checked:bg-indigo-600 peer-focus-visible:ring-4 peer-focus-visible:ring-indigo-100" />
-            <span className="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition peer-checked:translate-x-5" />
-          </span>
-          <span className="text-sm">
-            <span className="block font-medium text-slate-800">Review the plan before searching</span>
-            <span className="text-slate-500">Edit the research questions before the agents start.</span>
-          </span>
-        </label>
-        <button type="submit" className="btn-primary shrink-0 px-6 py-3 text-base" disabled={submitting}>
+      <fieldset>
+        <legend className="label flex items-center gap-2">
+          <FileUp className="h-4 w-4 text-slate-400" /> Your own documents <span className="font-normal text-slate-400">(optional)</span>
+        </legend>
+        <p className="-mt-1 mb-3 text-sm text-slate-500">
+          Add reports, notes or papers you already have. The agents read them next to the web results and cite them like any other source.
+        </p>
+        <DocumentPicker selected={documentIds} onChange={setDocumentIds} />
+      </fieldset>
+
+      <div className="space-y-5 border-t border-slate-100 pt-6">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Toggle
+            checked={academic}
+            onChange={setAcademic}
+            icon={GraduationCap}
+            title="Include academic papers"
+            detail="Also search arXiv, PubMed and Semantic Scholar."
+          />
+          <Toggle
+            checked={approval}
+            onChange={setApproval}
+            title="Review the plan before searching"
+            detail="Edit the research questions before the agents start."
+          />
+        </div>
+        <div className="flex justify-end">
+        <button type="submit" className="btn-primary w-full px-6 py-3 text-base sm:w-auto" disabled={submitting}>
           {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           {submitting ? "Starting agents…" : "Start research"}
           {!submitting && <ArrowRight className="h-4 w-4" />}
         </button>
+        </div>
       </div>
       <ErrorAlert message={error} />
     </form>
+  );
+}
+
+function Toggle({ checked, onChange, title, detail, icon: Icon }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3">
+      <span className="relative mt-0.5 inline-flex">
+        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
+        <span className="h-6 w-11 rounded-full bg-slate-200 transition peer-checked:bg-indigo-600 peer-focus-visible:ring-4 peer-focus-visible:ring-indigo-100" />
+        <span className="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition peer-checked:translate-x-5" />
+      </span>
+      <span className="text-sm">
+        <span className="flex items-center gap-1.5 font-medium text-slate-800">
+          {Icon && <Icon className="h-4 w-4 shrink-0 text-indigo-500" />}
+          {title}
+        </span>
+        <span className="text-slate-500">{detail}</span>
+      </span>
+    </label>
   );
 }

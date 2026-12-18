@@ -75,12 +75,12 @@ function useWidth(fallback = 600) {
   return [ref, width];
 }
 
-export function DailyBars({ data, valueKey = "started", detail, height = 170 }) {
+export function DailyBars({ data, valueKey = "started", detail, height = 170, unit = "started", format = (v) => v, label = "Research runs per day" }) {
   const [hover, setHover] = useState(null);
   const [boxRef, W] = useWidth();
   const max = niceMax(Math.max(...data.map((d) => d[valueKey]), 0));
   const H = height;
-  const pad = { l: 28, r: 6, t: 10, b: 22 };
+  const pad = { l: Math.max(28, String(format(max)).length * 6.5 + 12), r: 6, t: 10, b: 22 };
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
   const slot = iw / data.length;
@@ -91,13 +91,13 @@ export function DailyBars({ data, valueKey = "started", detail, height = 170 }) 
 
   return (
     <div className="relative" ref={boxRef}>
-      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block max-w-full" role="img" aria-label="Research runs per day">
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block max-w-full" role="img" aria-label={label}>
         {ticks.map((t) => {
           const y = pad.t + ih - (t / max) * ih;
           return (
             <g key={t}>
               <line x1={pad.l} x2={W - pad.r} y1={y} y2={y} stroke={t === 0 ? "var(--axis)" : "var(--grid)"} strokeWidth="1" />
-              <text x={pad.l - 6} y={y + 3} textAnchor="end" className="fill-slate-400 text-[10px] tabular-nums">{t}</text>
+              <text x={pad.l - 6} y={y + 3} textAnchor="end" className="fill-slate-400 text-[10px] tabular-nums">{format(t)}</text>
             </g>
           );
         })}
@@ -129,7 +129,7 @@ export function DailyBars({ data, valueKey = "started", detail, height = 170 }) 
           style={{ left: `${((pad.l + hover * slot + slot / 2) / W) * 100}%` }}
         >
           <p className="font-semibold text-slate-900">{fmt(data[hover].date)}</p>
-          <p className="text-slate-600 tabular-nums">{data[hover][valueKey]} started</p>
+          <p className="text-slate-600 tabular-nums">{format(data[hover][valueKey])} {unit}</p>
           {detail?.(data[hover])}
         </div>
       )}
