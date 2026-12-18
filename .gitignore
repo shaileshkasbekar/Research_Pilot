@@ -23,3 +23,7 @@ Thumbs.db
 
 # Editor extension runtime files
 .github/modernize/
+
+# Project explanation PDF is kept outside the repository (D:\researchpilot)
+docs/
+*.pdf
