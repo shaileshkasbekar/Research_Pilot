@@ -16,6 +16,8 @@ test("reset a forgotten password with the emailed link", async ({ page, request 
 
   await page.goto("/login");
   await page.getByRole("link", { name: "Forgot password?" }).click();
+  // The page is loaded on demand: wait until it is really shown before typing (slow CI machines).
+  await expect(page.getByRole("button", { name: /Send reset link/ })).toBeVisible();
   await page.getByLabel("Email address").fill(email);
   await page.getByRole("button", { name: /Send reset link/ }).click();
   await expect(page.getByText(/If an account exists/)).toBeVisible();
@@ -27,6 +29,7 @@ test("reset a forgotten password with the emailed link", async ({ page, request 
   await expect(page.getByText(/Your password was changed/)).toBeVisible();
 
   await page.getByRole("link", { name: /Log in/ }).click();
+  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();
