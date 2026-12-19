@@ -42,7 +42,7 @@ export default function RegisterPage() {
     setBusy(true);
     try {
       await register(form.name.trim(), form.email, form.password);
-      navigate("/", { replace: true });
+      navigate("/login", { replace: true, state: { registered: true, email: form.email } });
     } catch (err) {
       setError(getErrorMessage(err));
       setBusy(false);

@@ -6,7 +6,7 @@ export function uniqueEmail(prefix = "user") {
   return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
 }
 
-/** Create an account through the sign-up form; ends on the dashboard. */
+/** Create an account through the sign-up form, then log in; ends on the dashboard. */
 export async function signUp(page, email = uniqueEmail()) {
   await page.goto("/register");
   await page.getByLabel("Full name").fill("E2E Tester");
@@ -14,6 +14,11 @@ export async function signUp(page, email = uniqueEmail()) {
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Confirm password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByText("Account created.")).toBeVisible();
+  await expect(page.getByLabel("Email address")).toHaveValue(email);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in" }).click();
   await expect(page).toHaveURL(/\/dashboard/);
   return email;
 }

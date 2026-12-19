@@ -36,8 +36,9 @@ export function AuthProvider({ children }) {
       setUser,
       refreshUser,
       login: (email, password) => authService.login({ email, password }).then(handleAuth),
+      // Creates the account but does not sign in: the user logs in on the next page.
       register: (fullName, email, password) =>
-        authService.register({ full_name: fullName, email, password }).then(handleAuth),
+        authService.register({ full_name: fullName, email, password }).then((data) => data.user),
       logout: () => {
         tokenStore.clear();
         setUser(null);
